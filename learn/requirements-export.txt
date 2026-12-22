@@ -1,3 +1,6 @@
 # 백본을 ONNX로 내보낼 때만 필요해요. torch는 CPU판을 따로 설치해요:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
 transformers>=4.45
+# 모델 줄이기(가중치 8비트)와 실제 사진 비교에 써요
+onnx-ir>=0.1
+scikit-image>=0.22

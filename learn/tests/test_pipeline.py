@@ -84,6 +84,24 @@ class Math(unittest.TestCase):
         self.assertFalse(train.gate(old, dict(old), 3)[0])
         self.assertTrue(train.gate(old, dict(old), 30)[0])
         self.assertTrue(train.gate(old, {**old, "auc": 0.92}, 0)[0])
+        # 모델이 크게 작아지면 점수가 그대로여도 내보내요. 나빠지면 그래도 안 내보내요.
+        self.assertTrue(train.gate(old, dict(old), 0, smaller="350MB → 98MB")[0])
+        self.assertFalse(train.gate(old, {**old, "auc": 0.89}, 0, smaller="350MB → 98MB")[0])
+
+    def test_shrink_keeps_model_close_to_original(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            spec = build(tmp / "tiny.fp32.onnx")
+            probes = backbones.probe_images(spec["size"], MEAN, STD)
+            self.assertGreaterEqual(len(probes), 6)
+            path, agree, how = backbones.shrink(tmp / "tiny.fp32.onnx", "tiny", probes, tmp, log=lambda *a: None)
+            self.assertIn(how, ("int8w", "int8", "fp32"))
+            self.assertTrue(Path(path).exists())
+            if how != "fp32":  # 고른 모델은 원래 모델과 거의 같아야 해요
+                a, b = backbones._embed(tmp / "tiny.fp32.onnx", probes), backbones._embed(path, probes)
+                self.assertGreaterEqual(float(np.min(np.sum(a * b, axis=1))), 0.98)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Contrib(unittest.TestCase):

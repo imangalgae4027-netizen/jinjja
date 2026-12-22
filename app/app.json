@@ -8,7 +8,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.example.jinjja",
+      "bundleIdentifier": "io.github.imangalgae4027netizen.jinjja",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -31,7 +31,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.example.jinjja"
+      "package": "io.github.imangalgae4027netizen.jinjja"
     },
     "web": {
       "favicon": "./assets/favicon.png"

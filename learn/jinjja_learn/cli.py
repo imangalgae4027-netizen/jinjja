@@ -24,7 +24,7 @@ CONTRIB_SCALE = 0.5  # 기여 자료 한 장은 공개 데이터 한 장의 절�
 def cmd_export(a):
     for name in [n.strip() for n in a.names.split(",") if n.strip()]:
         info = backbones.export(name, a.out, quantize=not a.no_quantize)
-        print(f"[내보냄] {info['id']} {info['bytes'] / 1e6:.1f}MB 차원 {info['dim']} 8비트 일치도 {info['int8_agreement']}")
+        print(f"[내보냄] {info['id']} {info['bytes'] / 1e6:.1f}MB 차원 {info['dim']} 줄인 방법 {info.get('quant', '?')} 일치도 {info['int8_agreement']}")
 
 
 def cmd_embed(a):
@@ -173,7 +173,10 @@ def cmd_publish(a):
         else:
             old_m = old_head["metrics"] or None
     state_new = int(a.new_items)
-    ok, reason = train.gate(old_m, new_m, state_new)
+    smaller = ""
+    if old_backbone and old_backbone.get("bytes") and spec.get("bytes") and spec["bytes"] <= 0.8 * old_backbone["bytes"]:
+        smaller = f"{old_backbone['bytes'] / 1e6:.0f}MB → {spec['bytes'] / 1e6:.0f}MB"
+    ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     backbone_changed = not old_backbone or old_backbone["sha256"] != spec["sha256"]

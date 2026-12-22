@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   # 폰 안에서 AI 모델 돌리기 (무료, 오픈소스)
-  s.dependency 'onnxruntime-objc', '~> 1.20'
+  s.dependency 'onnxruntime-objc', '~> 1.24'
 
   s.source_files = "**/*.{h,m,swift}"
   s.pod_target_xcconfig = {

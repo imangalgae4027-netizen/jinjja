@@ -97,7 +97,7 @@ npx eas-cli@latest build -p android --profile preview   # 설치 링크(APK)를 
 npx eas-cli@latest build -p ios                          # 애플 개발자 계정 필요, TestFlight로 설치
 ```
 - **Expo Go에서는 폰 안 AI가 돌지 않아요**(네이티브 모듈이라서). 꼭 위처럼 빌드한 앱으로 시험해 주세요.
-- 출시 전에 `app.json`의 `com.example.jinjja`를 본인 이름으로 바꿔 주세요.
+- 앱 이름표(패키지 이름)는 `io.github.imangalgae4027netizen.jinjja`예요. 스토어에 한 번 올리면 바꿀 수 없어요.
 - **첫 빌드에서 오류가 나면** EAS 화면의 빌드 기록(로그)을 복사해 보내 주세요. 네이티브 코드는 이 작업 환경에서 실제로 빌드해 보지 못했어요(타입 검사와 계산 비교만 했어요).
 
 ### 5. 폰에서 켜기
@@ -122,7 +122,7 @@ npx eas-cli@latest build -p ios                          # 애플 개발자 계�
 
 ```bash
 cd app && npm test && npm run typecheck   # 앱 핵심 로직 21개 (판정 머리, 스스로 배우기, 규칙, 사진 다듬기, 파이썬과 같은 값인지)
-cd learn && python -m unittest discover -s tests   # 학습 파이프라인 10개 (작은 시험용 백본으로 끝까지)
+cd learn && python -m unittest discover -s tests   # 학습 파이프라인 12개 (작은 시험용 백본으로 끝까지)
 cd learn-server && npm test                        # 익명 학습 서버 6개 (하루 상한, 내보내기, 오래된 자료 지우기)
 cd extras/paid-server && npm test                  # (안 씀) 예전 유료 서버
 node tests/test_detect.mjs && node tests/test_judge.mjs && node tests/test_real.mjs   # 시제품

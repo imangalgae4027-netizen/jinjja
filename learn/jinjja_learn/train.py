@@ -188,8 +188,11 @@ def evaluate_head(head: dict, X, y) -> dict:
     return metrics(np.asarray(y, np.float64), p, head["thr"])
 
 
-def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20) -> tuple[bool, str]:
-    """새 모델을 내보낼지 정해요. 믿을 수 있는 시험 자료에서 나빠지면 절대 내보내지 않아요."""
+def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller: str = "") -> tuple[bool, str]:
+    """새 모델을 내보낼지 정해요. 믿을 수 있는 시험 자료에서 나빠지면 절대 내보내지 않아요.
+
+    smaller: 백본이 크게 줄었으면 그 설명(예: "350MB → 98MB"). 점수가 그대로여도 내보내요.
+    """
     if old is None:
         return True, "첫 모델이에요."
     if new["auc"] < old["auc"] - 0.002:
@@ -199,6 +202,8 @@ def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20) -> tupl
     if new["tpr_ai"] < old["tpr_ai"] - 0.02:
         return False, f"AI를 잡아내는 비율이 줄었어요: {old['tpr_ai']} → {new['tpr_ai']}"
     better = new["auc"] > old["auc"] + 0.001 or new["tpr_ai"] > old["tpr_ai"] + 0.01
+    if not better and smaller:
+        return True, f"점수는 그대로이고 모델 크기가 줄었어요({smaller})."
     if not better and new_items < min_new:
         return False, f"새 자료가 {new_items}개뿐이고 점수도 그대로예요."
     return True, "시험 점수가 유지되거나 좋아졌어요."

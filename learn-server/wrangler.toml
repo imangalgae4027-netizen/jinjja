@@ -16,3 +16,6 @@ database_id = "여기에-d1-create가-알려준-값"
 
 [triggers]
 crons = ["11 19 * * *"] # 매일 한 번 오래된 자료 지우기
+
+[observability]
+enabled = false # 요청 기록(IP 주소 등)을 Cloudflare에 남기지 않아요

@@ -94,3 +94,13 @@ test('판정: 사기 신호와 영상 장면', () => {
   assert.ok(speechText(r).length <= 2000);
   assert.equal(band(64).key, 'mid');
 });
+
+test('개인정보 처리방침 주소: 직접 정한 주소 > 모델 주소에서 만들기 > 아이디를 안 바꿨으면 숨기기', async () => {
+  const { privacyUrl } = await import('../src/core/links');
+  const model = 'https://github.com/someone/jinjja/releases/latest/download/manifest.json';
+  assert.equal(privacyUrl(undefined, model), 'https://github.com/someone/jinjja/blob/main/PRIVACY.md');
+  assert.equal(privacyUrl('  https://example.org/privacy  ', model), 'https://example.org/privacy');
+  assert.equal(privacyUrl('http://insecure.example', model), 'https://github.com/someone/jinjja/blob/main/PRIVACY.md');
+  assert.equal(privacyUrl('', 'https://github.com/여기에-GitHub-아이디/jinjja/releases/latest/download/manifest.json'), '');
+  assert.equal(privacyUrl(undefined, ''), '');
+});

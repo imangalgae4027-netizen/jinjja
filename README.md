@@ -41,7 +41,7 @@
         ├─▶ 이 폰의 보정값을 다시 맞춰요 (사진은 어디로도 안 보내요)
         └─▶ (익명 학습 참여를 켠 사람만) 요약값 + 정답 → learn-server (Cloudflare 무료)
 [GitHub Actions]
-   매주: 기여 자료 + 공개 데이터셋 요약값으로 판정 머리 재학습 → 믿을 수 있는 시험 자료로 점수 확인
+   매주: 기여 자료(서버에서 그때 받아 그 학습에만 씀) + 공개 데이터셋 요약값으로 판정 머리 재학습 → 믿을 수 있는 시험 자료로 점수 확인
          → 점수가 유지·향상될 때만 새 릴리스(manifest.json, head.json) 배포
    매달: 최신 공개 데이터셋으로 다시 요약·학습
 [폰]  이틀에 한 번 새 모델 확인 → 작은 판정 머리는 바로, 큰 백본은 와이파이에서 받아요
@@ -79,6 +79,7 @@ jinjja/
 4. 모델 주소는 `https://github.com/<아이디>/<저장소>/releases/latest/download/manifest.json` 이에요.
 
 직접 모은 자료를 넣으려면 `learn/data/mine/ai/`(AI로 만든 것), `learn/data/mine/real/`(진짜)에 사진을 넣고 다시 돌려요. 자세한 내용은 `learn/README.md`를 보세요.
+**주의:** 공개 저장소라서 여기 넣은 사진은 누구나 볼 수 있어요. 남의 얼굴이 나온 사진이나 개인 사진은 넣지 마세요.
 
 ### 3. (선택) 익명 학습 참여 서버 올리기
 `learn-server/README.md`의 순서대로 Cloudflare에 올리고, 저장소 Settings → Secrets and variables → Actions에 아래를 넣어요.
@@ -107,7 +108,8 @@ npx eas-cli@latest build -p ios                          # 애플 개발자 계�
 3. 알림의 **AI 맞아요 / 아니에요**나 결과 화면의 **AI로 만든 거예요 / 직접 찍은 거예요**를 누르면 그 폰의 AI가 배워요. 확실할 때만 눌러 주세요.
 
 ### 6. 스토어에 올리기 전에 할 일
-- **개인정보 처리방침 웹페이지** (무엇을 저장하고 보내는지: 사진은 안 보냄, 익명 참여 시 요약값·정답만, 알림 미리보기는 폰 안에만)
+- **개인정보 처리방침**: `PRIVACY.md`, 도움말: `SUPPORT.md` (안의 `여기에-개발자-이름`, `여기에-이메일`을 바꿔 주세요). 앱의 '알아 두세요' 아래에도 처리방침 링크가 자동으로 생겨요.
+- **스토어 그림**: `store/` 폴더(구글 플레이 아이콘 512×512, 그래픽 이미지 1024×500). 스크린샷은 폰에서 직접 찍어요.
 - **구글 플레이**
   - 앞쪽 서비스(화면 녹화) 사용 신고: 용도 설명과 시연 영상
   - 데이터 보안 양식, '사용 정보 접근' 사용 이유 설명
@@ -119,8 +121,8 @@ npx eas-cli@latest build -p ios                          # 애플 개발자 계�
 ## 시험 (이 작업 환경에서 돌려 본 것)
 
 ```bash
-cd app && npm test && npm run typecheck   # 앱 핵심 로직 20개 (판정 머리, 스스로 배우기, 규칙, 사진 다듬기, 파이썬과 같은 값인지)
-cd learn && python -m unittest discover -s tests   # 학습 파이프라인 9개 (작은 시험용 백본으로 끝까지)
+cd app && npm test && npm run typecheck   # 앱 핵심 로직 21개 (판정 머리, 스스로 배우기, 규칙, 사진 다듬기, 파이썬과 같은 값인지)
+cd learn && python -m unittest discover -s tests   # 학습 파이프라인 10개 (작은 시험용 백본으로 끝까지)
 cd learn-server && npm test                        # 익명 학습 서버 6개 (하루 상한, 내보내기, 오래된 자료 지우기)
 cd extras/paid-server && npm test                  # (안 씀) 예전 유료 서버
 node tests/test_detect.mjs && node tests/test_judge.mjs && node tests/test_real.mjs   # 시제품

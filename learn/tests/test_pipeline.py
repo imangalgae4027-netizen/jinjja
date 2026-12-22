@@ -101,6 +101,39 @@ class Contrib(unittest.TestCase):
         self.assertEqual(int((yy[keep] == 1).sum()), 20)
         self.assertEqual(int((yy[keep] == 0).sum()), 5)
 
+    def test_fetches_everything_each_week_and_keeps_nothing_old(self):
+        # 기여 자료는 매주 서버에서 처음부터 다시 받아요. 서버가 지운 자료는 다음 학습에서 빠져요.
+        dim = 16
+        tmp = Path(tempfile.mkdtemp())
+        bb = tmp / "backbone.json"
+        bb.write_text(json.dumps({"id": "m@1", "path": "x", "sha256": "0" * 64, "bytes": 1, "input": "pixel_values", "output": "embeds",
+                                  "size": 224, "mean": MEAN, "std": STD, "dim": dim}))
+        store = tmp / "work" / "contrib.npz"
+
+        def row(i, y):
+            q = (np.arange(dim) * (i + 1) % 17 - 8).astype(np.int8)
+            return {"id": i, "install": f"in{i}", "model": "m@1", "src": "user", "y": y, "q": base64.b64encode(q.tobytes()).decode(), "s": 0.01}
+
+        server = [row(1, 1), row(2, 0), row(3, 1)]
+        calls = []
+        real = contrib.fetch
+        contrib.fetch = lambda url, token, since=0, **k: (calls.append(since), list(server))[1]
+        try:
+            args = ["contrib", "--url", "https://x", "--token", "t", "--backbone", str(bb), "--store", str(store)]
+            cli.main(args)
+            st = json.loads(store.with_suffix(".state.json").read_text())
+            self.assertEqual((st["since"], st["new_since_publish"]), (3, 3))
+            server[:] = [row(3, 1), row(4, 0)]  # 1, 2번은 180일이 지나 서버에서 지워졌어요
+            cli.main(args)
+            st = json.loads(store.with_suffix(".state.json").read_text())
+            self.assertEqual((st["since"], st["new_since_publish"]), (4, 4))
+            z = np.load(store, allow_pickle=False)
+            self.assertEqual(sorted(z["key"].tolist()), ["contrib:3", "contrib:4"])
+            self.assertEqual(calls, [0, 0])
+        finally:
+            contrib.fetch = real
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 class EndToEnd(unittest.TestCase):
     @classmethod
@@ -191,3 +224,58 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+try:
+    import datasets as _hf_datasets  # noqa: F401
+    HAVE_DATASETS = True
+except ImportError:
+    HAVE_DATASETS = False
+
+
+@unittest.skipUnless(HAVE_DATASETS, "datasets 라이브러리가 없어서 건너뛰어요(GitHub Actions에서는 돌아요)")
+class HFReader(unittest.TestCase):
+    """공개 데이터셋 읽기: 큰 섞기 버퍼 없이 여러 조각에서 고루 가져오고, 망가진 사진은 건너뛰어요."""
+
+    def test_reads_across_shards_skips_broken_and_shrinks_big(self):
+        import io
+
+        from datasets import Dataset, Features, Image, Value
+        from PIL import Image as PILImage
+
+        from jinjja_learn import data
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            (tmp / "core").mkdir()
+            feats = Features({"image": Image(), "label": Value("string"), "model": Value("string"), "image_sha256": Value("string")})
+            rng = np.random.default_rng(0)
+            k = 0
+            for f in range(4):
+                rows = {"image": [], "label": [], "model": [], "image_sha256": []}
+                for i in range(16):
+                    w, h = (3000, 2400) if k == 5 else (160, 120)
+                    buf = io.BytesIO()
+                    PILImage.fromarray((rng.random((h, w, 3)) * 255).astype(np.uint8)).save(buf, format="JPEG", quality=70)
+                    rows["image"].append({"bytes": b"broken" if k == 3 else buf.getvalue(), "path": None})
+                    rows["label"].append("fake" if i % 2 else "real")
+                    rows["model"].append(f"shard{f}")
+                    rows["image_sha256"].append(f"sha{k}")
+                    k += 1
+                Dataset.from_dict(rows, features=feats).to_parquet(str(tmp / "core" / f"train-{f:05d}-of-00004.parquet"))
+            (tmp / "README.md").write_text("---\nconfigs:\n- config_name: core\n  data_files:\n  - split: train\n    path: core/train-*\n---\n")
+            src = {"type": "hf", "name": "t", "path": str(tmp), "config": "core", "split": "train", "image": "image", "label": "label",
+                   "fake": ["fake"], "real": ["real"], "group": "model", "id": "image_sha256", "per_class": 12, "per_shard": 4}
+            out = list(data.iter_hf(src, seed=0, log=lambda *a: None))
+            ys = [y for _, y, _, _ in out]
+            self.assertEqual((ys.count(0), ys.count(1)), (12, 12))
+            per_shard = {}
+            for _, y, g, _ in out:
+                per_shard[(g, y)] = per_shard.get((g, y), 0) + 1
+            self.assertTrue(all(n <= 4 for n in per_shard.values()), per_shard)  # 한 조각에서 클래스마다 4장까지만
+            self.assertGreaterEqual(len({g for g, _ in per_shard}), 3)  # 여러 조각에서 고루
+            self.assertNotIn("t:sha3", [key for *_, key in out])  # 망가진 사진은 건너뛰어요
+            self.assertLessEqual(max(max(r.shape[:2]) for r, *_ in out), data.MAX_SIDE)  # 큰 사진은 줄여요
+            self.assertEqual(len({key for *_, key in out}), len(out))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

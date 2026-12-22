@@ -54,7 +54,7 @@ export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onCh
               <View style={s.flex}>
                 <Text style={[s.body, { color: p.ink }]}>모두와 함께 배우기(익명)</Text>
                 <Text style={[s.small, { color: p.sub }]}>
-                  켜면 사진은 보내지 않고, 사진을 숫자로 바꾼 요약값과 정답만 보내요. 이름·전화번호·위치는 보내지 않아요. 언제든 끌 수 있어요.
+                  켜면 사진은 보내지 않고, 사진을 숫자로 바꾼 요약값과 정답, 이 앱에서 만든 무작위 번호만 보내요. 이름·전화번호·위치는 보내지 않고, 보낸 자료는 180일 뒤 지워져요. 언제든 끌 수 있어요.
                 </Text>
               </View>
               <Switch value={share} onValueChange={v => { setShare(v); setContribute(v); }} accessibilityLabel="모두와 함께 배우기" />

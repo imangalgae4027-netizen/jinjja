@@ -28,8 +28,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt
@@ -58,3 +58,25 @@ jobs:
           bash scripts/release.sh dist
           bash scripts/data.sh put-contrib
           python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY"
+      - name: 결과 기록 (저장소가 60일 동안 조용하면 GitHub가 자동 실행을 멈춰서, 매주 기록을 남겨요)
+        if: always()
+        working-directory: .
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+          lines = ["# 자동 학습 기록", "", f"- 마지막 실행: {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M} (UTC)"]
+          p = "learn/dist/decision.json"
+          if os.path.exists(p):
+              d = json.load(open(p))
+              n = d.get("new") or {}
+              lines.append(f"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})")
+              lines.append(f"- 시험 점수: AUC {n.get('auc')}, 알림 오경보 {n.get('fpr_ai')}, 잡아냄 {n.get('tpr_ai')}")
+          else:
+              lines.append("- 이번에는 배포 판단까지 가지 않았어요(첫 모델이 없거나 중간에 멈췄어요).")
+          open("learn/STATUS.md", "w").write("\n".join(lines) + "\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add learn/STATUS.md
+          git commit -m "자동 학습 기록 $(date -u +%Y-%m-%d)" || exit 0
+          git push || echo "기록을 올리지 못했어요(다음 주에 다시 해요)."

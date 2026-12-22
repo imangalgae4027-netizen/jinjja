@@ -14,9 +14,9 @@
     ],
     "group": "model",
     "per_class": 3000,
-    "shuffle_buffer": 2000,
     "note": "OpenFake core 부분. 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요.",
-    "config": "core"
+    "config": "core",
+    "id": "image_sha256"
   },
   {
     "type": "folder",

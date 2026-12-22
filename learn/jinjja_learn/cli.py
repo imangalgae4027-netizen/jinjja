@@ -93,24 +93,26 @@ def load_contrib(path: str | None, dim: int):
 
 
 def cmd_contrib(a):
+    """서버에 있는 기여 자료(최근 180일)를 매번 처음부터 모두 받아요.
+
+    받은 자료는 이번 학습에만 쓰고 다른 곳(공개 저장소, 릴리스)에 쌓아 두지 않아요.
+    서버가 180일 지난 자료를 지우면, 다음 학습부터는 그 자료도 쓰지 않아요.
+    상태 파일에는 숫자(마지막으로 본 번호, 새 자료 수)만 남겨요.
+    """
     spec = backbones.spec_from_file(a.backbone)
     state_path = Path(a.store).with_suffix(".state.json")
-    state = json.loads(state_path.read_text()) if state_path.exists() else {"since": 0, "new_since_publish": 0}
-    rows = contrib.fetch(a.url, a.token, since=int(state["since"]))
-    Xn, yn, wn, kn = contrib.parse_rows(rows, spec["dim"], spec["id"])
-    X0, y0, w0, k0 = load_contrib(a.store, spec["dim"])
-    X = np.concatenate([X0, Xn]) if len(Xn) else X0
-    y = np.concatenate([y0, yn]) if len(Xn) else y0
-    w = np.concatenate([w0, wn]) if len(Xn) else w0
-    keys = k0 + kn
+    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    seen = int(state.get("since", 0))
+    rows = contrib.fetch(a.url, a.token, since=0)
+    X, y, w, keys = contrib.parse_rows(rows, spec["dim"], spec["id"])
+    fresh = sum(1 for k in keys if int(k.split(":", 1)[1]) > seen)
     keep = contrib.balance_cap(y)
     Path(a.store).parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(a.store, X=X[keep].astype(np.float32), y=y[keep], w=w[keep], key=np.asarray(keys)[keep] if keys else np.asarray([], dtype=str))
     if rows:
-        state["since"] = max(int(r.get("id", 0)) for r in rows)
-    state["new_since_publish"] = int(state.get("new_since_publish", 0)) + len(Xn)
-    state_path.write_text(json.dumps(state))
-    print(f"[기여 자료] 새로 {len(Xn)}개, 모두 {len(keep)}개")
+        seen = max(seen, max(int(r.get("id", 0)) for r in rows))
+    state_path.write_text(json.dumps({"since": seen, "new_since_publish": int(state.get("new_since_publish", 0)) + fresh}))
+    print(f"[기여 자료] 새로 {fresh}개, 이번 학습에 {len(keep)}개")
 
 
 def cmd_train(a):

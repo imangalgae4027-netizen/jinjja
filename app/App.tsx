@@ -17,10 +17,11 @@ import { inspectFile } from './src/media/reader';
 import { imageShots, videoShots, type Shot } from './src/media/frames';
 import { analyzeShots, teachSet, type Analysis } from './src/ai/analyze';
 import { flushContrib, learn, syncFromMonitor } from './src/ai/learn';
-import { checkForUpdate, getModelState, loadLocal, onModelState, type ModelState } from './src/ai/models';
+import { MODEL_URL, checkForUpdate, getModelState, loadLocal, onModelState, type ModelState } from './src/ai/models';
 import { monitorAvailable, monitorState, readAlerts, startMonitoring, type Alert } from './src/ai/monitor';
 import { combine, shareText, speechText, type Verdict } from './src/core/judge';
 import type { MetaResult } from './src/core/detect';
+import { privacyUrl } from './src/core/links';
 import { usePalette, type Palette } from './src/ui/theme';
 import { ResultCard } from './src/ui/ResultCard';
 import { WorkCard, type Steps } from './src/ui/WorkCard';
@@ -29,6 +30,9 @@ import { MonitorCard } from './src/ui/MonitorCard';
 
 // Expo Go 앱으로 시험할 때는 '공유로 보내기'(네이티브 기능)를 끄고, 고르기만 써요.
 const IN_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
+// 개인정보 처리방침(앱 안에서도 열 수 있어야 해요)
+const PRIVACY_URL = privacyUrl(process.env.EXPO_PUBLIC_PRIVACY_URL, MODEL_URL);
 
 type Picked = { uri: string; name: string; mime: string; width?: number | null; height?: number | null; durationMs?: number | null };
 type Phase =
@@ -311,6 +315,11 @@ function About({ p }: { p: Palette }) {
           '목소리가 AI인지는 아직 살펴보지 못해요.',
           '사기가 의심되면 112(경찰), 1332(금융감독원), 118(한국인터넷진흥원)에 전화하세요.',
         ].map(x => <Text key={x} style={[s.body, s.li, { color: p.ink }]}>• {x}</Text>)}
+        {PRIVACY_URL ? (
+          <Pressable onPress={() => { Linking.openURL(PRIVACY_URL).catch(() => {}); }} accessibilityRole="link" style={s.link}>
+            <Text style={[s.body, s.linkText, { color: p.acc }]}>개인정보 처리방침 보기</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -337,4 +346,6 @@ const s = StyleSheet.create({
   wayTitle: { fontSize: 20, fontWeight: '900', marginBottom: 4 },
   honest: { fontSize: 22, lineHeight: 30, fontWeight: '900', marginTop: 22 },
   li: { marginTop: 10 },
+  link: { marginTop: 18, minHeight: 44, justifyContent: 'center' },
+  linkText: { fontWeight: '700', textDecorationLine: 'underline' },
 });

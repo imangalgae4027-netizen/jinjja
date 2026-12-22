@@ -41,8 +41,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: 설치
@@ -79,6 +79,12 @@ jobs:
             python -m jinjja_learn.cli spec --manifest current/manifest.json --onnx work/backbones/current.onnx --out work/backbones/current.json
           fi
           ls -la work/backbones
+      - name: 익명 기여 자료 받기 (refresh일 때, 이번 학습에만 써요)
+        if: env.SKIP != '1' && env.MODE == 'refresh' && vars.LEARN_URL != ''
+        env:
+          LEARN_URL: ${{ vars.LEARN_URL }}
+          EXPORT_TOKEN: ${{ secrets.LEARN_EXPORT_TOKEN }}
+        run: python -m jinjja_learn.cli contrib --url "$LEARN_URL" --token "$EXPORT_TOKEN" --backbone work/backbones/current.json --store work/contrib.npz
       - name: 요약값 만들기 (자료를 한 번 받아 후보 모두에 넣어요)
         if: env.SKIP != '1'
         run: |

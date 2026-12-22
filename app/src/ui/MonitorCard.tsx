@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MonitorState } from '../../modules/jinjja-native';
-import { alertFeedback, openUsageSettings, startMonitoring, stopMonitoring, type Alert, type StartResult } from '../ai/monitor';
+import { alertFeedback, clearAlerts, openUsageSettings, startMonitoring, stopMonitoring, type Alert, type StartResult } from '../ai/monitor';
 import type { Palette } from './theme';
 
 const NEED: Record<Exclude<StartResult, 'ok'>, string> = {
@@ -91,6 +91,10 @@ export function MonitorCard({ p, st, alerts, onChanged }: { p: Palette; st: Moni
               )}
             </View>
           ))}
+          <Text style={[s.small, { color: p.sub }]}>알림 기록은 14일 동안, 최근 50개까지만 남아요.</Text>
+          <Pressable onPress={() => { clearAlerts(); onChanged(); }} style={[s.btn, { borderColor: p.rule }]} accessibilityRole="button">
+            <Text style={[s.btnText, { color: p.sub }]}>알림 기록 지우기</Text>
+          </Pressable>
         </View>
       )}
     </View>

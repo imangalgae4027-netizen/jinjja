@@ -9,3 +9,4 @@ tests/shots/
 app/.expo/
 app/android/
 app/ios/
+.wrangler/

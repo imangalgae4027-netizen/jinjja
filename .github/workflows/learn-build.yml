@@ -1,0 +1,119 @@
+# AI 판별 모델 만들기 (무료: 공개 저장소의 GitHub Actions)
+#  - 처음 한 번: Actions 탭 → 'AI 모델 만들기' → Run workflow (mode: full)
+#    백본 후보 두 개를 내보내고, 공개 데이터셋으로 학습해 점수가 좋은 쪽을 배포해요. 1~3시간 걸려요.
+#  - 매달 1일 자동(mode: refresh): 지금 백본은 그대로 두고 최신 데이터셋으로 판정 머리를 다시 학습해요.
+#    시험 점수가 떨어지면 배포하지 않아요.
+name: AI 모델 만들기
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full = 백본부터 새로, refresh = 지금 백본 그대로 다시 학습'
+        default: full
+        type: choice
+        options: [full, refresh]
+      candidates:
+        description: '시험할 백본 후보(쉼표로 구분)'
+        default: 'dinov2-small,clip-b32'
+      per_class:
+        description: 'AI·진짜 각각 몇 장으로 학습할지'
+        default: '3000'
+  schedule:
+    - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: learn
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        working-directory: learn
+    env:
+      MODE: ${{ inputs.mode || 'refresh' }}
+      GH_TOKEN: ${{ github.token }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 설치
+        run: |
+          if [ "$MODE" = full ]; then pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements-export.txt; fi
+          pip install -r requirements.txt
+      - name: 파이프라인 시험
+        run: python -m unittest discover -s tests
+      - name: 학습 자료 개수 맞추기
+        env:
+          PER_CLASS: ${{ inputs.per_class || '3000' }}
+        run: |
+          python - <<'EOF'
+          import json, os
+          d = json.load(open('datasets.json'))
+          for s in d:
+              if s.get('type') == 'hf':
+                  s['per_class'] = int(os.environ['PER_CLASS'])
+          json.dump(d, open('datasets.json', 'w'), ensure_ascii=False, indent=1)
+          EOF
+      - name: 백본 준비
+        env:
+          CANDIDATES: ${{ inputs.candidates || 'dinov2-small,clip-b32' }}
+        run: |
+          if [ "$MODE" = full ]; then
+            python -m jinjja_learn.cli export --names "$CANDIDATES" --out work/backbones
+            rm -f work/backbones/*.fp32.onnx.data
+          else
+            bash scripts/data.sh get
+            if [ ! -f current/manifest.json ]; then echo "아직 첫 모델이 없어요. mode=full로 먼저 돌려 주세요."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
+            URL=$(python -c "import json;print(json.load(open('current/manifest.json'))['backbone']['url'])")
+            mkdir -p work/backbones
+            curl -fsSL "$URL" -o work/backbones/current.onnx
+            python -m jinjja_learn.cli spec --manifest current/manifest.json --onnx work/backbones/current.onnx --out work/backbones/current.json
+          fi
+          ls -la work/backbones
+      - name: 요약값 만들기 (자료를 한 번 받아 후보 모두에 넣어요)
+        if: env.SKIP != '1'
+        run: |
+          SPECS=$(ls work/backbones/*.json | paste -sd, -)
+          python -m jinjja_learn.cli embed --backbone "$SPECS" --sources datasets.json --out work/embeds
+      - name: 학습과 고르기
+        if: env.SKIP != '1'
+        run: |
+          for spec in work/backbones/*.json; do
+            n=$(python -c "import json,sys;print(json.load(open(sys.argv[1]))['name'])" "$spec")
+            C=""; [ -f work/contrib.npz ] && [ "$MODE" = refresh ] && C="--contrib work/contrib.npz"
+            python -m jinjja_learn.cli train --embeds "work/embeds/$n.npz" --backbone "$spec" $C --out "work/heads/$n"
+          done
+          python -m jinjja_learn.cli select --heads work/heads --out work/selected.json
+      - name: 배포할지 정하기 (시험 점수 관문)
+        if: env.SKIP != '1'
+        run: |
+          CUR=""; [ "$MODE" = refresh ] && CUR="--current current"
+          SEL=$(python -c "import json;print(json.load(open('work/selected.json'))['dir'])")
+          N=$(basename "$SEL")
+          python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist $CUR --embeds "work/embeds/$N.npz" --new-items 0
+          cat dist/decision.json
+      - name: GitHub 릴리스에 올리기
+        if: env.SKIP != '1'
+        run: |
+          bash scripts/release.sh dist
+          if python -c "import json,sys;sys.exit(0 if json.load(open('dist/decision.json'))['publish'] else 1)"; then
+            SEL=$(python -c "import json;print(json.load(open('work/selected.json'))['dir'])")
+            N=$(basename "$SEL")
+            SPEC=$(python -c "import json,glob,sys;print(next(f for f in glob.glob('work/backbones/*.json') if json.load(open(f))['name']==sys.argv[1]))" "$N")
+            bash scripts/data.sh put-base "work/embeds/$N.npz" "$SPEC"
+          fi
+      - name: 보고서
+        if: always()
+        run: |
+          echo "## 학습 결과" >> "$GITHUB_STEP_SUMMARY"
+          for r in work/heads/*/report.json; do python -c "import json,sys;r=json.load(open(sys.argv[1]));m=r['metrics'];print(f\"- {r['backbone']['id']}: AUC {m['auc']}, 정확도 {m['acc']}, 알림 오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']}\")" "$r" >> "$GITHUB_STEP_SUMMARY" || true; done
+          [ -f dist/decision.json ] && python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY" || true

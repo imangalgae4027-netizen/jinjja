@@ -1,0 +1,18 @@
+# Cloudflare Workers 무료 등급 설정. 처음 한 번:
+#   npx wrangler login
+#   npx wrangler d1 create jinjja-learn        → 나온 database_id를 아래에 붙여 넣기
+#   npx wrangler d1 execute jinjja-learn --remote --file=schema.sql
+#   npx wrangler secret put EXPORT_TOKEN       → 긴 무작위 글자(GitHub의 LEARN_EXPORT_TOKEN과 같게)
+#   npx wrangler secret put SALT               → 아무 긴 무작위 글자
+#   npx wrangler deploy
+name = "jinjja-learn"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "jinjja-learn"
+database_id = "여기에-d1-create가-알려준-값"
+
+[triggers]
+crons = ["11 19 * * *"] # 매일 한 번 오래된 자료 지우기

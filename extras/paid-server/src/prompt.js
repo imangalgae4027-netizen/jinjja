@@ -1,0 +1,106 @@
+// prompt.js — Claude에게 보낼 요청문 만들기와 답 정리하기
+// 시제품(prototype/judge.js)과 같은 규칙을 써요. 둘을 고칠 때는 함께 고쳐 주세요.
+
+export const SCAM_FLAGS = ['invest', 'money', 'app', 'link', 'contact', 'celebrity', 'urgent', 'gov', 'prize', 'loan', 'personal'];
+
+export function fmtTime(t) {
+  const s = Math.max(0, Math.round(Number(t) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function buildPrompt({ kind, duration = 0, times = [], tiles = 0, meta }) {
+  const video = kind === 'video';
+  const metaLines = meta && Array.isArray(meta.items) && meta.items.length
+    ? meta.items.map(i => '- ' + i.text).join('\n')
+    : '- 확인하지 못했어요.';
+  const imgDesc = video
+    ? `첨부한 이미지 ${times.length}장은 길이 ${fmtTime(duration)}인 영상에서 일정한 간격으로 뽑은 장면이에요. 순서대로 ${times.map((t, i) => `${i + 1}번 ${fmtTime(t)}`).join(', ')}.`
+    : tiles
+      ? `첨부한 이미지 1번은 사진 전체이고, 2~${tiles + 1}번은 같은 사진을 네 조각으로 나눠 크게 확대한 것이에요(왼쪽 위, 오른쪽 위, 왼쪽 아래, 오른쪽 아래 순서).`
+      : '첨부한 이미지 1장은 사진 전체예요.';
+  const framesSpec = video
+    ? `"frames": [{"n": 장면 번호, "score": 0부터 100 사이 정수, "sign": "그 장면에서 눈에 띈 점 한 문장, 없으면 빈 문자열"}] 를 1번부터 ${times.length}번까지 모두`
+    : '"frames": []';
+
+  return `너는 부모님 세대(60~80대)가 휴대폰에서 본 사진·영상을 살펴 주는 도우미야. 두 가지를 판단해.
+(가) AI로 만들었거나 AI로 고친 흔적이 있는지
+(나) 돈이나 개인정보를 노리는 내용인지
+
+[자료]
+${imgDesc}
+파일 안 기록을 앱이 직접 검사한 결과:
+${metaLines}
+
+[살펴볼 것]
+1. AI 흔적: 손가락·치아·귀·안경 모양 이상, 글자·간판·로고가 뭉개지거나 말이 안 되는 글자, 그림자와 빛 방향이 맞지 않음, 배경이 휘거나 녹아내림, 지나치게 매끈한 피부나 플라스틱 같은 질감, 머리카락·옷 경계가 번짐, 물리적으로 말이 안 되는 모습${video ? ', 장면 사이에 얼굴·옷·물건·글자가 바뀜, 얼굴만 따로 붙인 듯한 경계나 떨림' : ''}.
+2. 실제 촬영으로 보이는 근거: 자연스러운 노이즈와 흔들림, 정확한 글자와 상표, 일관된 그림자${video ? ', 장면 사이의 일관성' : ''}.
+3. 화면 글자: 자막, 광고 문구, 전화번호, 링크, QR코드, 계좌번호, 카톡 아이디를 읽고 돈을 노리는 신호를 찾아. 예: 투자·주식·코인·리딩방 권유, 원금 보장이나 고수익 약속, 송금·입금 요구, 상품권, 앱 설치나 링크 클릭 유도, 전화·카톡 친구 추가 유도, 정부 지원금·대출, 당첨·경품, "오늘만"·"선착순" 같은 재촉, 유명인·대통령·연예인이 추천하는 것처럼 꾸밈.
+
+[원칙]
+- 요즘 AI 사진과 영상은 눈으로 판별하기 어려워. 뚜렷한 흔적이 없으면 점수를 낮게 주고 확신도 낮게 표시해. 과장하지 마.
+- 압축이나 화면 녹화 때문에 생긴 뭉개짐, 화면 테두리, 메신저 화면 자체를 AI 흔적으로 착각하지 마.
+- 얼굴만 보고 그 사람이 누구인지 추측하지 마. 이름은 화면 글자에 나온 것만 써.
+- "진짜다", "안전하다"라고 단정하지 마.
+- 모든 설명은 부모님이 바로 이해할 쉬운 존댓말(~해요)로, 한 문장씩 짧게 써.
+
+[답 형식]
+아래 키를 가진 JSON 객체 하나만 답해. 다른 글은 쓰지 마.
+- ${framesSpec}
+- "ai_score": 0부터 100 사이 정수. 전체적으로 AI로 만들었거나 합성했을 가능성
+- "confidence": "low", "medium", "high" 중 하나
+- "ai_signs": AI로 보이는 이유 문장 배열, 최대 4개
+- "real_signs": 실제 촬영으로 보이는 이유 문장 배열, 최대 3개
+- "text_seen": 화면에서 읽은 중요한 글자 요약, 없으면 빈 문자열
+- "scam": {"level": "none", "caution", "danger" 중 하나, "flags": ${SCAM_FLAGS.map(k => `"${k}"`).join(', ')} 중 해당하는 것의 배열, "reasons": 부모님께 보여 줄 짧은 설명 배열, 최대 3개}
+- "summary": 부모님께 드리는 두 문장 이내 요약`;
+}
+
+// Claude 답에서 JSON 하나를 꺼내요: 전체 → 코드 블록 → 첫 { 부터 마지막 } 까지
+export function parseJSON(text) {
+  const s = String(text ?? '').trim();
+  const tries = [s];
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) tries.push(fence[1]);
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a >= 0 && b > a) tries.push(s.slice(a, b + 1));
+  for (const t of tries) {
+    try { return JSON.parse(t); } catch { /* 다음 방법 */ }
+  }
+  return null;
+}
+
+export function normalizeAI(raw, n) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clamp = x => {
+    if (x === null || x === undefined || x === '') return null;
+    const v = Math.round(Number(x));
+    return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
+  };
+  const strs = (a, k, len = 90) =>
+    (Array.isArray(a) ? a : []).map(x => String(x ?? '').trim()).filter(Boolean).slice(0, k).map(s => s.slice(0, len));
+  const list = Array.isArray(raw.frames) ? raw.frames : [];
+  const frames = [];
+  for (let i = 0; i < n; i++) {
+    const f = list.find(x => x && Number(x.n) === i + 1) ?? list[i] ?? {};
+    frames.push({ score: clamp(f.score), sign: String(f.sign ?? '').trim().slice(0, 90) });
+  }
+  let score = clamp(raw.ai_score);
+  if (score === null) {
+    const s = frames.map(f => f.score).filter(v => v !== null);
+    score = s.length ? Math.max(...s) : 0;
+  }
+  const confidence = ['low', 'medium', 'high'].includes(raw.confidence) ? raw.confidence : 'low';
+  const sc = raw.scam && typeof raw.scam === 'object' ? raw.scam : {};
+  const flags = strs(sc.flags, 11, 20).filter(f => SCAM_FLAGS.includes(f));
+  const level = ['none', 'caution', 'danger'].includes(sc.level) ? sc.level : flags.length ? 'caution' : 'none';
+  return {
+    frames,
+    ai_score: score,
+    confidence,
+    ai_signs: strs(raw.ai_signs, 4),
+    real_signs: strs(raw.real_signs, 3),
+    text_seen: String(raw.text_seen ?? '').trim().slice(0, 300),
+    scam: { level, flags, reasons: strs(sc.reasons, 3) },
+    summary: String(raw.summary ?? '').trim().slice(0, 240),
+  };
+}

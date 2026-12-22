@@ -1,0 +1,11 @@
+node_modules/
+.env
+__pycache__/
+*.pyc
+learn/work/
+learn/dist/
+learn/current/
+tests/shots/
+app/.expo/
+app/android/
+app/ios/

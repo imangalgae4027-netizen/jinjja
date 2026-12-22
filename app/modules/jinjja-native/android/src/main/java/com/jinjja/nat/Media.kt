@@ -1,0 +1,78 @@
+package com.jinjja.nat
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+
+// 사진 파일 열기(회전 정보 반영, 너무 크면 줄여서)
+object Decode {
+  private fun open(ctx: Context, uri: Uri): InputStream =
+    if (uri.scheme == null || uri.scheme == "file") FileInputStream(File(uri.path ?: throw IllegalArgumentException("파일 경로가 없어요.")))
+    else ctx.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException("파일을 열 수 없어요.")
+
+  fun load(ctx: Context, uriString: String, maxSide: Int = 2048): Bitmap {
+    val uri = Uri.parse(uriString)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open(ctx, uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("사진을 읽을 수 없어요.")
+    var sample = 1
+    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+    val opts = BitmapFactory.Options().apply {
+      inSampleSize = sample
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    var bmp = open(ctx, uri).use { BitmapFactory.decodeStream(it, null, opts) } ?: throw IllegalArgumentException("사진을 읽을 수 없어요.")
+    val orientation = try {
+      open(ctx, uri).use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+    } catch (e: Exception) {
+      ExifInterface.ORIENTATION_NORMAL
+    }
+    val m = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+      ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
+      ExifInterface.ORIENTATION_TRANSPOSE -> { m.postRotate(90f); m.postScale(-1f, 1f) }
+      ExifInterface.ORIENTATION_TRANSVERSE -> { m.postRotate(270f); m.postScale(-1f, 1f) }
+    }
+    if (!m.isIdentity) {
+      val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+      if (rotated != bmp) bmp.recycle()
+      bmp = rotated
+    }
+    return bmp
+  }
+
+  fun pixels(bmp: Bitmap): IntArray {
+    val px = IntArray(bmp.width * bmp.height)
+    bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+    return px
+  }
+}
+
+// 화면 글자 읽기: 구글 ML Kit 한국어(영어도 함께 읽어요). 휴대폰 안에서만 돌아요.
+object TextReader {
+  private val client by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
+
+  // 메인 스레드에서 부르면 안 돼요(기다리는 함수라서).
+  fun lines(bmp: Bitmap): List<String> {
+    val text = Tasks.await(client.process(InputImage.fromBitmap(bmp, 0)), 10, TimeUnit.SECONDS)
+    val out = ArrayList<String>()
+    for (block in text.textBlocks) for (line in block.lines) out.add(line.text)
+    return out
+  }
+}

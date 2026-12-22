@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>진짜일까 AI 판별</title>
+<meta name="claude:search" content="사진이나 영상을 올리면 AI로 만들었는지와 투자·송금 권유 같은 사기 신호를 쉬운 말로 알려 주는 휴대폰용 도우미예요. 청록색 화면에 큰 글씨, 신호등 색 결과 카드와 장면별 의심 막대가 있고, 결과를 소리로 듣거나 복사해서 가족에게 보낼 수 있어요. 딥페이크 판별기, AI 이미지·영상 탐지기라고도 해요.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#14161a;--sub:#4b5661;--rule:#d9dfe3;--hero:#0b5d63;--acc:#0b5d63;--on:#fff;--soft:#e7f2f2;--card:#fff;--red:#b8300b;--redbg:#fdebe5;--amber:#8f5400;--amberbg:#fdf1dc;--grey:#56616b;--greybg:#eef1f3;--lo:#0e7279;--mid:#c27c0e;--hi:#c43a12;--na:#b4bcc1}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0d1416;--ink:#e8eef0;--sub:#a7b4b9;--rule:#27353a;--hero:#0a3a3e;--acc:#5cc3c9;--on:#0d1416;--soft:#12262a;--card:#152126;--red:#ff8a63;--redbg:#3b1a10;--amber:#f2b648;--amberbg:#352712;--grey:#a7b4b9;--greybg:#1f2c31;--lo:#4fb7bd;--mid:#e9a73a;--hi:#ff7a50;--na:#4a575d}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1416;--ink:#e8eef0;--sub:#a7b4b9;--rule:#27353a;--hero:#0a3a3e;--acc:#5cc3c9;--on:#0d1416;--soft:#12262a;--card:#152126;--red:#ff8a63;--redbg:#3b1a10;--amber:#f2b648;--amberbg:#352712;--grey:#a7b4b9;--greybg:#1f2c31;--lo:#4fb7bd;--mid:#e9a73a;--hi:#ff7a50;--na:#4a575d}
+:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:18px/1.6 "Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere}
+h1,h2,h3,h4{line-height:1.15;margin:0}
+.band{padding-block:clamp(24px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin:0 auto}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%)}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:3px solid #f2b648;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<section class="band hero">
+<style>
+.hero{background:var(--hero);color:#fff}
+claude-header{display:flex;align-items:center;gap:12px;max-width:1240px;margin:0 auto 26px;--claude-color:#fff;--claude-background:rgba(255,255,255,.14);--claude-font-family:inherit}
+.brand{display:flex;align-items:center;gap:10px;font-size:23px;font-weight:900;margin-right:auto}
+.hero .in{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:900px){.hero .in{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+.hero h1{font-size:clamp(36px,6.4vw,52px);line-height:1.06;font-weight:900;margin-bottom:16px}
+.lead{font-size:19px;margin:0 0 26px;max-width:30em;color:rgba(255,255,255,.92)}
+.pick{display:flex;align-items:center;justify-content:center;gap:12px;min-height:72px;padding:14px 24px;border-radius:20px;background:#fff;color:#0b5d63;font-size:23px;font-weight:900;cursor:pointer;box-shadow:0 6px 0 rgba(0,0,0,.2)}
+.pick:active{transform:translateY(3px);box-shadow:0 3px 0 rgba(0,0,0,.2)}
+#file:focus-visible+.pick,.pick:focus-within{outline:3px solid #f2b648;outline-offset:3px}
+.hint{margin:16px 0 0;font-size:16px;color:rgba(255,255,255,.85)}
+.drop.over .pick{outline:4px dashed #fff;outline-offset:6px}
+.use{display:none;list-style:none;margin:34px 0 0;padding:0}
+.use li{padding:14px 0;border-top:1px solid rgba(255,255,255,.22)}
+.use b{display:block;font-size:20px}
+.use span{color:rgba(255,255,255,.85);font-size:17px}
+@media (min-width:900px){.use{display:block}}
+</style>
+<claude-header>
+  <span class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x="2" y="6" width="23" height="19" rx="4" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M7 21l4.5-5.5 3.2 3.2 3.3-4.2 4.3 6.5" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/><circle cx="25.5" cy="23.5" r="6.8" fill="#0b5d63" stroke="currentColor" stroke-width="2.6"/><path d="M30.4 28.4l3.6 3.6" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>진짜일까</span>
+</claude-header>
+<div class="in">
+  <div class="drop" id="drop">
+    <h1>이 사진·영상,<br>진짜일까?</h1>
+    <p class="lead">올려 주시면 AI로 만들었는지, 돈을 노리는 내용인지 쉬운 말로 알려 드려요.</p>
+    <input id="file" class="vh" type="file" accept="image/*,video/*">
+    <label class="pick" for="file"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 19V5M9 10.5L15 4.5l6 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v6.5A2.5 2.5 0 0 0 6.5 26h17a2.5 2.5 0 0 0 2.5-2.5V17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>사진·영상 고르기</label>
+    <p class="hint">카톡이나 유튜브 영상은 화면을 캡처하거나 화면 녹화를 해서 올려 주세요.</p>
+    <ul class="use">
+      <li><b>찍어 두기</b><span>수상한 영상은 화면 녹화로, 사진은 캡처로 남겨 두세요.</span></li>
+      <li><b>올리기</b><span>위 버튼을 눌러 갤러리에서 골라요.</span></li>
+      <li><b>확인하기</b><span>신호등 색 결과를 보고, 돈 얘기가 나오면 가족에게 먼저 물어보세요.</span></li>
+    </ul>
+  </div>
+
+<style>
+.card{background:var(--card);color:var(--ink);border-radius:22px;padding:clamp(18px,3vw,28px);box-shadow:0 18px 44px rgba(0,0,0,.24)}
+.ex{margin:0 0 14px;font-size:15px;color:var(--sub)}
+.verdict{display:flex;gap:16px;align-items:flex-start;padding:18px;border-radius:16px;background:var(--greybg)}
+.t-red .verdict{background:var(--redbg)}.t-amber .verdict{background:var(--amberbg)}
+.lamp{flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--grey);color:var(--card);font-size:28px;font-weight:900;line-height:1}
+.t-red .lamp{background:var(--red)}.t-amber .lamp{background:var(--amber)}
+.verdict h2{font-size:clamp(24px,4.4vw,31px);font-weight:900;margin-bottom:8px}
+.t-red .verdict h2{color:var(--red)}.t-amber .verdict h2{color:var(--amber)}
+.verdict p{margin:0}
+.scam{margin-top:14px;padding:16px 18px;border-radius:16px;border:3px solid var(--red)}
+.scam.caution{border-color:var(--amber)}
+.scam h3{font-size:22px;font-weight:900;color:var(--red);margin-bottom:8px}
+.scam.caution h3{color:var(--amber)}
+.scam ul{margin:0 0 10px;padding-left:1.2em}
+.scam p{margin:6px 0 0}
+.tel b{font-size:24px;font-weight:900;color:var(--red)}
+.tl{margin-top:20px}
+.tl h3,.more h4{font-size:20px;font-weight:900}
+.cap{margin:4px 0 12px;font-size:15px;color:var(--sub)}
+.tl ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.tl li{display:grid;grid-template-columns:56px 42px minmax(0,1fr) 46px;gap:6px 10px;align-items:center}
+.th{width:56px;height:36px;border-radius:8px;overflow:hidden;background:var(--greybg)}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+.tm{font-weight:700;font-variant-numeric:tabular-nums}
+.bar{height:16px;border-radius:8px;background:var(--greybg);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:8px}
+.lo{background:var(--lo)}.mid{background:var(--mid)}.hi{background:var(--hi)}.na{background:var(--na)}
+.lv{font-size:15px;font-weight:700}
+.sg{grid-column:2/-1;font-size:15px;color:var(--sub);margin-top:-2px}
+.shot{margin:16px 0 0}.shot img{display:block;max-width:100%;max-height:320px;border-radius:12px}
+.note{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--greybg);font-size:16px}
+.more{margin-top:18px;border-top:1px solid var(--rule)}
+.more summary{min-height:52px;display:flex;align-items:center;font-weight:700;cursor:pointer;color:var(--acc)}
+.more h4{font-size:17px;margin:14px 0 4px}
+.more ul{margin:0;padding-left:1.2em}.more p{margin:4px 0 0}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.acts button,.ghost{flex:1 1 170px;min-height:56px;padding:10px 16px;border-radius:14px;border:2px solid var(--acc);background:transparent;color:var(--acc);font-size:18px;font-weight:700}
+.acts .main{background:var(--acc);color:var(--on)}
+.done{margin:10px 0 0;font-size:16px;font-weight:700;color:var(--acc)}
+.done:empty{display:none}
+.copybox{width:100%;min-height:150px;margin-top:10px;padding:12px;border-radius:12px;border:2px solid var(--rule);background:var(--bg);color:var(--ink);font:16px/1.5 inherit}
+.gem{margin:16px 0 0;font-size:15px;color:var(--sub)}
+.gem a{color:var(--acc);font-weight:700}
+.steps{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:12px}
+.steps li{display:flex;align-items:center;gap:12px;font-size:19px}
+.steps .st{margin-left:auto;font-size:16px;color:var(--sub);font-variant-numeric:tabular-nums}
+.ic{flex:none;width:30px;height:30px;border-radius:50%;border:3px solid var(--na)}
+[data-state=doing] .ic{border-color:var(--acc);border-right-color:transparent;animation:spin 1s linear infinite}
+[data-state=done] .ic{border-color:var(--acc);background:var(--acc)}
+[data-state=fail] .ic{border-color:var(--mid);background:var(--mid)}
+[data-state=wait]{color:var(--sub)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.work h2{font-size:28px;font-weight:900;margin-bottom:10px}
+.work .ghost{margin-top:18px;width:100%}
+</style>
+  <div id="result" aria-live="polite">
+<article class="card t-amber">
+<p class="ex">예시 화면이에요. 사진이나 영상을 올리면 이 자리에 결과가 나와요.</p>
+<div class="verdict"><span class="lamp" aria-hidden="true">!</span><div><h2>AI로 만든 흔적이 보여요</h2><p>장면마다 얼굴 모양이 조금씩 달라져요.</p></div></div>
+<div class="scam danger"><h3>돈 얘기가 나와요. 조심하세요</h3><ul><li>유명인이 주식 투자를 권하는 광고예요.</li><li>전화번호로 연락하라고 해요.</li><li>"오늘만 무료"라며 재촉해요.</li></ul><p>돈을 보내거나, 앱을 깔거나, 링크를 누르기 전에 꼭 가족에게 먼저 물어보세요.</p><p class="tel">사기 같으면 <b>112</b> 경찰, <b>1332</b> 금융감독원</p></div>
+<div class="tl"><h3>장면별로 보면</h3><p class="cap">막대가 길수록 AI 흔적이 많이 보인 장면이에요.</p><ol>
+<li><span class="th"></span><span class="tm">0:02</span><span class="bar"><i class="lo" style="width:18%"></i></span><span class="lv">낮음</span></li>
+<li><span class="th"></span><span class="tm">0:07</span><span class="bar"><i class="lo" style="width:34%"></i></span><span class="lv">낮음</span><span class="sg">배경 글자가 조금 뭉개져 있어요.</span></li>
+<li><span class="th"></span><span class="tm">0:12</span><span class="bar"><i class="hi" style="width:78%"></i></span><span class="lv">높음</span><span class="sg">손가락이 여섯 개처럼 보여요.</span></li>
+<li><span class="th"></span><span class="tm">0:17</span><span class="bar"><i class="hi" style="width:71%"></i></span><span class="lv">높음</span><span class="sg">얼굴 경계가 흐려요.</span></li>
+<li><span class="th"></span><span class="tm">0:22</span><span class="bar"><i class="mid" style="width:44%"></i></span><span class="lv">중간</span></li>
+</ol></div>
+<details class="more"><summary>자세히 보기</summary><h4>파일 기록</h4><ul><li>파일 안에 AI 관련 기록이 없어요. 카톡으로 주고받거나 화면 녹화를 하면 이런 기록은 보통 지워져요.</li></ul><h4>AI로 보이는 이유</h4><ul><li>장면마다 얼굴 모양이 조금씩 달라져요.</li><li>손가락 수가 이상한 장면이 있어요.</li></ul><h4>AI 분석</h4><p>AI 흔적 점수 72점(100점 만점), 확신 정도 보통이에요.</p><p>AI로 만든 투자 광고일 수 있어요. 돈을 보내기 전에 꼭 가족과 상의하세요.</p></details>
+<div class="acts"><button type="button" class="main" data-act="listen" hidden>소리로 듣기</button><button type="button" data-act="copy">결과 복사하기</button><button type="button" data-act="again">다른 파일 검사하기</button></div>
+<p class="done" role="status"></p>
+<p class="gem">구글 AI로 만든 영상인지는 제미나이 앱에서 한 번 더 확인할 수 있어요. 같은 파일을 올리고 "구글 AI로 만든 거야?"라고 물어보세요. <a href="https://gemini.google.com/app" target="_blank" rel="noopener">제미나이 열기</a></p>
+</article>
+  </div>
+</div>
+</section>
+
+<section class="band how">
+<style>
+.how h2,.know h2{font-size:clamp(28px,4.6vw,40px);font-weight:900}
+.how .sub{margin:8px 0 0;color:var(--sub)}
+.flow{list-style:none;margin:24px 0 0;padding:0;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+.flow li{padding:18px;border-radius:16px;background:var(--soft)}
+.flow svg{display:block;width:40px;height:40px;color:var(--acc)}
+.flow b{display:block;font-size:20px;margin:10px 0 4px}
+.flow p{margin:0;font-size:16px;color:var(--sub)}
+.honest{margin:26px 0 0;font-size:clamp(21px,3.2vw,27px);line-height:1.35;font-weight:900;color:var(--acc);max-width:28em}
+</style>
+<div class="in">
+  <h2>다섯 가지로 살펴봐요</h2>
+  <p class="sub">한 가지만 보면 틀리기 쉬워서, 여러 가지를 함께 봐요.</p>
+  <ol class="flow">
+    <li><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M10 4h14l8 8v22a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M24 4v8h8M13 20h14M13 26h14M13 32h8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><b>파일 기록</b><p>파일 안에 'AI로 만들었다'는 기록(C2PA 등)이 있는지 봐요. 있으면 가장 확실해요.</p></li>
+    <li><svg viewBox="0 0 40 40" aria-hidden="true"><rect x="4" y="8" width="32" height="24" rx="3" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M4 14h32M4 26h32M14 8v24M26 8v24" stroke="currentColor" stroke-width="2.2"/></svg><b>장면 살펴보기</b><p>영상에서 몇 초마다 장면을 뽑아 손가락, 글자, 그림자처럼 AI가 자주 틀리는 곳을 봐요.</p></li>
+    <li><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="15" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 14l3.5 13L20 15l4.5 12L28 14M11 20h18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><b>돈 얘기 확인</b><p>화면 글자에 투자, 송금, 앱 설치 권유가 있으면 AI인지와 상관없이 알려 드려요.</p></li>
+    <li><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 4l13 5v9c0 8-5.5 14.5-13 18-7.5-3.5-13-10-13-18V9z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path d="M14 20l4.5 4.5L27 16" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg><b>한 번 더 확인</b><p>구글 AI로 만든 영상은 제미나이 앱에서 한 번 더 확인할 수 있어요.</p></li>
+    <li><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="14" cy="13" r="5" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="27" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M4 33c0-6 4.5-10 10-10s10 4 10 10M22 33c.5-5 3-8 6-8s5.5 3 6 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><b>가족과 상의</b><p>결과를 복사해서 자녀에게 보내 보세요. 마지막 안전장치예요.</p></li>
+  </ol>
+  <p class="honest">어떤 방법도 100% 맞히지는 못해요. 그래서 이 도우미는 "진짜예요"라고 말하지 않아요.</p>
+</div>
+</section>
+
+<section class="band know">
+<style>
+.know{background:var(--soft)}
+.know .in{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:900px){.know .in{grid-template-columns:minmax(0,7fr) minmax(0,5fr);align-items:start}}
+.know ul{margin:14px 0 0;padding-left:1.2em;display:grid;gap:8px}
+.calls{background:var(--card);border-radius:18px;padding:20px 22px}
+.calls h3{font-size:21px;font-weight:900;margin-bottom:6px}
+.calls p{display:flex;align-items:baseline;gap:14px;margin:8px 0 0}
+.calls b{min-width:2.6em;font-size:clamp(30px,5vw,40px);font-weight:900;line-height:1.1;color:var(--red);font-variant-numeric:tabular-nums}
+.foot{margin:20px 0 0;font-size:14px;color:var(--sub)}
+</style>
+<div class="in">
+  <div>
+    <h2>알아 두세요</h2>
+    <ul>
+      <li>카톡·유튜브 링크는 열 수 없어요. 화면을 캡처하거나 화면 녹화를 해서 올려 주세요.</li>
+      <li>목소리가 AI인지는 아직 살펴보지 못해요.</li>
+      <li>장면 분석은 Claude에 로그인한 화면에서만 돼요. 로그인하지 않으면 파일 기록만 살펴봐요.</li>
+      <li>올린 파일은 이 화면 안에서만 열어요. 장면 분석을 할 때만 장면 사진 몇 장을 Claude에게 보내요.</li>
+    </ul>
+    <p class="foot">시제품이라 결과가 틀릴 수 있어요.</p>
+  </div>
+  <div class="calls">
+    <h3>사기가 의심되면 전화하세요</h3>
+    <p><b>112</b>경찰</p>
+    <p><b>1332</b>금융감독원</p>
+    <p><b>118</b>한국인터넷진흥원 (스미싱·해킹 상담)</p>
+  </div>
+</div>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

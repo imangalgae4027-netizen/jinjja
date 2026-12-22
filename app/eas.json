@@ -1,0 +1,28 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_MODEL_URL": "https://github.com/여기에-GitHub-아이디/jinjja/releases/latest/download/manifest.json",
+        "EXPO_PUBLIC_LEARN_URL": ""
+      }
+    },
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_MODEL_URL": "https://github.com/여기에-GitHub-아이디/jinjja/releases/latest/download/manifest.json",
+        "EXPO_PUBLIC_LEARN_URL": ""
+      },
+      "autoIncrement": true
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

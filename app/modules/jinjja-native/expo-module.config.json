@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["JinjjaNativeModule"]
+  },
+  "android": {
+    "modules": ["com.jinjja.nat.JinjjaNativeModule"]
+  }
+}

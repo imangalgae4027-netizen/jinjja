@@ -1,0 +1,60 @@
+# 매주 스스로 다시 학습 (무료)
+#  익명 학습 참여로 모인 요약값을 받아 판정 머리를 다시 학습하고,
+#  믿을 수 있는 시험 자료에서 점수가 유지·향상될 때만 새 모델을 배포해요.
+#  준비: 저장소 Settings → Secrets and variables → Actions
+#    - Variables: LEARN_URL (예: https://jinjja-learn.<계정>.workers.dev)
+#    - Secrets:   LEARN_EXPORT_TOKEN (learn-server의 EXPORT_TOKEN과 같은 값)
+name: AI 모델 매주 다시 학습
+
+on:
+  schedule:
+    - cron: '17 18 * * 0' # 매주 월요일 새벽 3시 17분(한국 시간)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: learn
+  cancel-in-progress: false
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: learn
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: 지금 모델과 학습 자료 받기
+        run: |
+          bash scripts/data.sh get
+          if [ ! -f work/embeds.npz ] || [ ! -f current/manifest.json ]; then
+            echo "아직 첫 모델이 없어요. 'AI 모델 만들기'를 먼저 돌려 주세요." && exit 0
+          fi
+      - name: 익명 기여 자료 받기
+        if: ${{ vars.LEARN_URL != '' }}
+        env:
+          LEARN_URL: ${{ vars.LEARN_URL }}
+          EXPORT_TOKEN: ${{ secrets.LEARN_EXPORT_TOKEN }}
+        run: |
+          [ -f work/embeds.npz ] || exit 0
+          python -m jinjja_learn.cli contrib --url "$LEARN_URL" --token "$EXPORT_TOKEN" --backbone work/backbone.json --store work/contrib.npz
+      - name: 다시 학습하고 관문 통과하면 배포
+        run: |
+          [ -f work/embeds.npz ] || exit 0
+          C=""; [ -f work/contrib.npz ] && C="--contrib work/contrib.npz"
+          python -m jinjja_learn.cli train --embeds work/embeds.npz --backbone work/backbone.json $C --out work/heads/current
+          python -m jinjja_learn.cli select --heads work/heads --out work/selected.json
+          NEW=0; [ -f work/contrib.state.json ] && NEW=$(python -c "import json;print(json.load(open('work/contrib.state.json')).get('new_since_publish',0))")
+          python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist --current current --embeds work/embeds.npz --new-items "$NEW"
+          bash scripts/release.sh dist
+          bash scripts/data.sh put-contrib
+          python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY"

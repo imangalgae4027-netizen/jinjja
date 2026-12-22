@@ -1,0 +1,27 @@
+[
+  {
+    "type": "hf",
+    "name": "openfake",
+    "path": "ComplexDataLab/OpenFake",
+    "split": "train",
+    "image": "image",
+    "label": "label",
+    "fake": [
+      "fake"
+    ],
+    "real": [
+      "real"
+    ],
+    "group": "model",
+    "per_class": 3000,
+    "shuffle_buffer": 2000,
+    "note": "OpenFake core 부분. 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요.",
+    "config": "core"
+  },
+  {
+    "type": "folder",
+    "name": "mine",
+    "path": "data/mine",
+    "note": "직접 모은 사진: data/mine/ai/(AI로 만든 것), data/mine/real/(진짜 찍은 것). 하위 폴더 이름이 종류(group)가 돼요."
+  }
+]

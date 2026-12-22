@@ -1,0 +1,209 @@
+"""명령어 모음. GitHub Actions(.github/workflows)가 이 순서로 불러요.
+
+  python -m jinjja_learn.cli export  --names dinov2-small,clip-b32 --out work/backbones
+  python -m jinjja_learn.cli embed   --backbone work/backbones/dinov2-small.json --sources datasets.json --out work/embeds/dinov2-small.npz
+  python -m jinjja_learn.cli contrib --url $LEARN_URL --token $EXPORT_TOKEN --backbone ... --store work/contrib/dinov2-small.npz
+  python -m jinjja_learn.cli train   --embeds work/embeds/dinov2-small.npz --backbone ... [--contrib ...] --out work/heads/dinov2-small
+  python -m jinjja_learn.cli select  --heads work/heads --out work/selected.json
+  python -m jinjja_learn.cli publish --selected work/selected.json --repo 주인/저장소 --out dist [--current dist-old]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from . import backbones, contrib, data, pack, train
+
+CONTRIB_SCALE = 0.5  # 기여 자료 한 장은 공개 데이터 한 장의 절반 무게
+
+
+def cmd_export(a):
+    for name in [n.strip() for n in a.names.split(",") if n.strip()]:
+        info = backbones.export(name, a.out, quantize=not a.no_quantize)
+        print(f"[내보냄] {info['id']} {info['bytes'] / 1e6:.1f}MB 차원 {info['dim']} 8비트 일치도 {info['int8_agreement']}")
+
+
+def cmd_embed(a):
+    """자료를 한 번만 내려받아 여러 백본으로 한꺼번에 요약값을 만들어요."""
+    from .embed import Embedder
+
+    paths = [p for p in a.backbone.split(",") if p]
+    specs = [backbones.spec_from_file(p) for p in paths]
+    if len(specs) == 1 and a.out.endswith(".npz"):
+        outs = [a.out]
+    else:
+        outs = [str(Path(a.out) / f"{s['name']}.npz") for s in specs]
+    embs = [Embedder(s, threads=a.threads) for s in specs]
+    sources = data.load_sources(a.sources)
+    rng = np.random.default_rng(a.seed)
+    X = [[] for _ in specs]
+    y, split, group, keys = [], [], [], []
+    batch_img, batch_meta = [], []
+
+    def flush():
+        if batch_img:
+            for i, emb in enumerate(embs):
+                X[i].append(emb.embed(batch_img))
+            for yy, g, k in batch_meta:
+                y.append(yy); group.append(g); keys.append(k); split.append(data.split_of(k))
+            batch_img.clear(); batch_meta.clear()
+
+    for rgb, yy, g, k in data.iter_sources(sources, a.seed):
+        batch_img.append(data.phone_like(rgb, rng, a.augment) if data.split_of(k) == "train" else rgb)
+        batch_meta.append((yy, g, k))
+        if len(batch_img) >= 32:
+            flush()
+            if len(y) % 512 == 0:
+                print(f"  {len(y)}장")
+    flush()
+    if not y:
+        sys.exit("자료가 하나도 없어요. datasets.json을 확인해 주세요.")
+    n1 = int(np.sum(np.asarray(y) == 1))
+    for spec, out, xs in zip(specs, outs, X):
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(out, X=np.concatenate(xs).astype(np.float32), y=np.asarray(y, np.int8), split=np.asarray(split),
+                            group=np.asarray(group), key=np.asarray(keys), backbone=spec["id"])
+        print(f"[요약값] {spec['id']}: {len(y)}장 (AI {n1}, 진짜 {len(y) - n1}) → {out}")
+
+
+def cmd_spec(a):
+    """지금 배포된 백본(manifest.json + 내려받은 ONNX)으로 사양 파일을 만들어요. 매달 새로 학습할 때 같은 백본을 다시 써요."""
+    man = json.loads(Path(a.manifest).read_text())
+    b = man["backbone"]
+    onnx_path = Path(a.onnx)
+    if backbones.sha256(onnx_path) != b["sha256"]:
+        sys.exit("내려받은 백본 파일의 확인값이 안내서와 달라요.")
+    name = b["id"].split("@")[0]
+    info = {**b, "name": name, "path": str(onnx_path), "file": b["url"].rsplit("/", 1)[-1]}
+    info.pop("url", None)
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.out).write_text(json.dumps(info, ensure_ascii=False, indent=2))
+    print(f"[사양] {b['id']} → {a.out}")
+
+
+def load_contrib(path: str | None, dim: int):
+    if not path or not Path(path).exists():
+        return np.zeros((0, dim), np.float32), np.zeros(0), np.zeros(0), []
+    z = np.load(path, allow_pickle=False)
+    return z["X"], z["y"].astype(np.float64), z["w"].astype(np.float64), list(z["key"])
+
+
+def cmd_contrib(a):
+    spec = backbones.spec_from_file(a.backbone)
+    state_path = Path(a.store).with_suffix(".state.json")
+    state = json.loads(state_path.read_text()) if state_path.exists() else {"since": 0, "new_since_publish": 0}
+    rows = contrib.fetch(a.url, a.token, since=int(state["since"]))
+    Xn, yn, wn, kn = contrib.parse_rows(rows, spec["dim"], spec["id"])
+    X0, y0, w0, k0 = load_contrib(a.store, spec["dim"])
+    X = np.concatenate([X0, Xn]) if len(Xn) else X0
+    y = np.concatenate([y0, yn]) if len(Xn) else y0
+    w = np.concatenate([w0, wn]) if len(Xn) else w0
+    keys = k0 + kn
+    keep = contrib.balance_cap(y)
+    Path(a.store).parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(a.store, X=X[keep].astype(np.float32), y=y[keep], w=w[keep], key=np.asarray(keys)[keep] if keys else np.asarray([], dtype=str))
+    if rows:
+        state["since"] = max(int(r.get("id", 0)) for r in rows)
+    state["new_since_publish"] = int(state.get("new_since_publish", 0)) + len(Xn)
+    state_path.write_text(json.dumps(state))
+    print(f"[기여 자료] 새로 {len(Xn)}개, 모두 {len(keep)}개")
+
+
+def cmd_train(a):
+    spec = backbones.spec_from_file(a.backbone)
+    z = np.load(a.embeds, allow_pickle=False)
+    if str(z["backbone"]) != spec["id"]:
+        sys.exit(f"요약값({z['backbone']})과 백본({spec['id']})이 달라요.")
+    X, y, split, group = z["X"], z["y"].astype(np.float64), z["split"].astype(str), [str(g) for g in z["group"]]
+    w = np.ones(len(y))
+    Xc, yc, wc, _ = load_contrib(a.contrib, spec["dim"])
+    if len(yc):
+        X = np.concatenate([X, Xc])
+        y = np.concatenate([y, yc])
+        split = np.concatenate([split, np.asarray(["train"] * len(yc))])  # 기여 자료는 학습에만, 시험에는 절대 안 써요
+        group = group + ["contrib"] * len(yc)
+        w = np.concatenate([w, wc * CONTRIB_SCALE])
+    res = train.train_head(X, y, split, group, w)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    version = a.version or pack.version_now()
+    hj = pack.head_json(res, X, y, version, spec["id"])
+    (out / "head.json").write_text(json.dumps(hj, separators=(",", ":")))
+    report = {"backbone": spec, "metrics": res["metrics"], "thr": res["thr"], "T": res["T"], "lam": res["lam"],
+              "groups": res["groups"], "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
+    (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    m = res["metrics"]
+    print(f"[학습] {spec['id']} AUC {m['auc']} 정확도 {m['acc']} 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
+
+
+def cmd_select(a):
+    best = None
+    for rep in sorted(Path(a.heads).glob("*/report.json")):
+        r = json.loads(rep.read_text())
+        key = (r["metrics"]["auc"], -r["backbone"]["bytes"])
+        if best is None or key > best[0]:
+            best = (key, rep.parent)
+    if best is None:
+        sys.exit("학습된 머리가 없어요.")
+    Path(a.out).write_text(json.dumps({"dir": str(best[1])}))
+    print(f"[선택] {best[1]}")
+
+
+def cmd_publish(a):
+    sel = Path(json.loads(Path(a.selected).read_text())["dir"])
+    report = json.loads((sel / "report.json").read_text())
+    spec = report["backbone"]
+    new_m = report["metrics"]
+    old_m, old_backbone = None, None
+    cur = Path(a.current) if a.current else None
+    if cur and (cur / "manifest.json").exists() and (cur / "head.json").exists():
+        old_manifest = json.loads((cur / "manifest.json").read_text())
+        old_backbone = old_manifest["backbone"]
+        old_head = pack.read_head(cur / "head.json")
+        if old_backbone["id"] == spec["id"] and a.embeds:
+            z = np.load(a.embeds, allow_pickle=False)
+            te = z["split"].astype(str) == "test"
+            old_m = train.evaluate_head(old_head, z["X"][te], z["y"][te])
+        else:
+            old_m = old_head["metrics"] or None
+    state_new = int(a.new_items)
+    ok, reason = train.gate(old_m, new_m, state_new)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    backbone_changed = not old_backbone or old_backbone["sha256"] != spec["sha256"]
+    decision = {"publish": ok, "reason": reason, "version": report["version"], "backbone_changed": backbone_changed,
+                "old": old_m, "new": new_m, "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{report['version']}"}
+    if ok:
+        head_bytes = (sel / "head.json").read_bytes()
+        (out / "head.json").write_bytes(head_bytes)
+        (out / "report.json").write_text((sel / "report.json").read_text())
+        backbone_url = old_backbone["url"] if not backbone_changed else pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
+        head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
+        man = pack.manifest(report["version"], spec, backbone_url, head_url, backbones.sha256(sel / "head.json"), len(head_bytes),
+                            notes=f"AUC {new_m['auc']}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}")
+        (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
+        decision["backbone_path"] = spec["path"] if backbone_changed else None
+    (out / "decision.json").write_text(json.dumps(decision, ensure_ascii=False, indent=2))
+    print(f"[배포 {'함' if ok else '안 함'}] {reason}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="jinjja_learn")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("export"); s.add_argument("--names", default="dinov2-small,clip-b32"); s.add_argument("--out", default="work/backbones"); s.add_argument("--no-quantize", action="store_true"); s.set_defaults(f=cmd_export)
+    s = sub.add_parser("embed"); s.add_argument("--backbone", required=True); s.add_argument("--sources", default="datasets.json"); s.add_argument("--out", required=True); s.add_argument("--augment", type=float, default=0.5); s.add_argument("--seed", type=int, default=0); s.add_argument("--threads", type=int, default=0); s.set_defaults(f=cmd_embed)
+    s = sub.add_parser("spec"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--out", required=True); s.set_defaults(f=cmd_spec)
+    s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)
+    s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
+    s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)
+    s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.set_defaults(f=cmd_publish)
+    a = p.parse_args(argv)
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()

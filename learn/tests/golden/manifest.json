@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "version": "2026.12.22.0000",
+  "created": "2026-12-22T10:50:48Z",
+  "backbone": {
+    "id": "tiny@41b09be5",
+    "url": "https://github.com/me/jinjja/releases/download/backbone-tiny-41b09be5/tiny.onnx",
+    "sha256": "41b09be53439f2c7e0c0137f0d1953ac6b5354d963257d7f293a333c91e8832e",
+    "bytes": 137116,
+    "input": "pixel_values",
+    "output": "embeds",
+    "size": 224,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ],
+    "dim": 64
+  },
+  "head": {
+    "url": "https://github.com/me/jinjja/releases/download/model-2026.12.22.0000/head.json",
+    "sha256": "b117af6de9c1da385c62183ed07993abf146b1489b931f11e245b5c23fd3d12e",
+    "bytes": 19037,
+    "version": "2026.12.22.0000"
+  },
+  "notes": "AUC 1.0, 알림 오경보 0.0, 잡아냄 1.0"
+}

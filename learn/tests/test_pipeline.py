@@ -1,0 +1,193 @@
+"""학습 파이프라인 시험 (진짜 AI 모델 대신 작은 시험용 백본과 합성 사진으로 끝까지 돌려 봐요).
+실행: cd learn && python -m unittest discover -s tests -v
+결과로 tests/golden/ 파일을 만들어요. 앱 테스트(app/__tests__/learn.test.ts)가 이 파일로
+'사진 다듬기'와 '판정 확률'이 파이썬과 똑같은지 확인해요.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from jinjja_learn import backbones, cli, contrib, pack, train  # noqa: E402
+from jinjja_learn.prep import js_round, prep, square_in, test_pattern  # noqa: E402
+from tiny_backbone import build, synth_images  # noqa: E402
+
+GOLD = HERE / "golden"
+MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
+
+
+class Prep(unittest.TestCase):
+    def test_rounding_and_square(self):
+        self.assertEqual(js_round(2.5), 3)
+        self.assertEqual(js_round(0.49999), 0)
+        self.assertEqual(square_in(300, 500), (0, 100, 300))
+        self.assertEqual(square_in(1000, 600, {"x": 0.45, "y": 0, "w": 0.55, "h": 0.55}), (450 + (550 - 330) // 2, 0, 330))
+
+    def test_constant_image(self):
+        x = prep(np.full((4, 4, 3), 255, np.uint8), 2, [0.5] * 3, [0.5] * 3)
+        self.assertEqual(x.shape, (3, 2, 2))
+        self.assertTrue(np.allclose(x, 1.0))
+
+    def test_golden_for_app(self):
+        cases = []
+        rng = np.random.default_rng(123)
+        for W, H, size, rect in [(301, 517, 224, None), (1000, 600, 224, {"x": 0.45, "y": 0, "w": 0.55, "h": 0.55}), (50, 40, 32, None), (20, 30, 32, None)]:
+            x = prep(test_pattern(W, H), size, MEAN, STD, rect).ravel().astype(np.float64)
+            idx = sorted(int(i) for i in rng.choice(len(x), 64, replace=False))
+            cases.append({"W": W, "H": H, "size": size, "rect": rect, "mean": MEAN, "std": STD, "len": len(x),
+                          "sum": float(x.sum()), "sq": float((x * x).sum()), "idx": idx, "vals": [float(x[i]) for i in idx]})
+        GOLD.mkdir(exist_ok=True)
+        (GOLD / "prep.json").write_text(json.dumps({"cases": cases}))
+        self.assertEqual(cases[0]["len"], 3 * 224 * 224)
+
+
+class Math(unittest.TestCase):
+    def test_logreg_separates(self):
+        rng = np.random.default_rng(0)
+        X = rng.normal(0, 1, (400, 8))
+        y = (X[:, 0] + 0.3 * rng.normal(0, 1, 400) > 0).astype(float)
+        th = train.fit_logreg(X, y, np.ones(400), 1e-3)
+        p = train.sigmoid(X @ th[:-1] + th[-1])
+        self.assertGreater(train.auc(y, p), 0.95)
+
+    def test_auc_ties_and_ece(self):
+        self.assertAlmostEqual(train.auc(np.array([1, 0]), np.array([0.5, 0.5])), 0.5)
+        self.assertAlmostEqual(train.auc(np.array([1, 1, 0, 0]), np.array([0.9, 0.8, 0.1, 0.2])), 1.0)
+        self.assertLess(train.ece(np.array([1, 0] * 50), np.array([0.5] * 100)), 1e-9)
+
+    def test_temperature_and_thresholds(self):
+        rng = np.random.default_rng(1)
+        y = (rng.random(2000) < 0.5).astype(float)
+        z = (y * 2 - 1) * 2 + rng.normal(0, 1, 2000)
+        T = train.fit_temperature(z * 12, y)  # 참 로그 승산은 4z라서, 12z처럼 지나치게 확신하면 T가 3 가까이 돼요
+        self.assertGreater(T, 2)
+        thr = train.thresholds(rng.random(1000) * 0.6)
+        self.assertTrue(0.5 <= thr["sus"] < thr["ai"] <= 0.99)
+
+    def test_gate(self):
+        old = {"auc": 0.9, "fpr_ai": 0.02, "tpr_ai": 0.5}
+        self.assertTrue(train.gate(None, old, 0)[0])
+        self.assertFalse(train.gate(old, {**old, "auc": 0.89}, 100)[0])
+        self.assertFalse(train.gate(old, {**old, "fpr_ai": 0.05}, 100)[0])
+        self.assertFalse(train.gate(old, {**old, "tpr_ai": 0.4}, 100)[0])
+        self.assertFalse(train.gate(old, dict(old), 3)[0])
+        self.assertTrue(train.gate(old, dict(old), 30)[0])
+        self.assertTrue(train.gate(old, {**old, "auc": 0.92}, 0)[0])
+
+
+class Contrib(unittest.TestCase):
+    def test_parse_and_balance(self):
+        dim = 16
+        q = (np.arange(dim) - 8).astype(np.int8)
+        row = lambda i, **k: {"id": i, "install": "a", "model": "m@1", "src": "user", "y": 1, "q": base64.b64encode(q.tobytes()).decode(), "s": 0.01, **k}
+        rows = [row(1), row(2), row(3, model="other"), row(4, src="hack"), row(5, q=base64.b64encode(q[:4].tobytes()).decode()), row(6, install="b", y=0)]
+        X, y, w, keys = contrib.parse_rows(rows, dim, "m@1")
+        self.assertEqual(len(X), 2)  # 같은 기기·같은 값 중복, 다른 모델, 이상한 출처, 길이 틀림을 빼요
+        self.assertTrue(np.allclose(np.linalg.norm(X, axis=1), 1))
+        self.assertEqual(sorted(y.tolist()), [0, 1])
+        yy = np.array([1] * 100 + [0] * 5)
+        keep = contrib.balance_cap(yy)
+        self.assertEqual(int((yy[keep] == 1).sum()), 20)
+        self.assertEqual(int((yy[keep] == 0).sum()), 5)
+
+
+class EndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        cls.spec = build(cls.tmp / "bb" / "tiny.onnx")
+        synth_images(cls.tmp / "data" / "mine", n=80)
+        (cls.tmp / "sources.json").write_text(json.dumps([{"type": "folder", "name": "mine", "path": str(cls.tmp / "data" / "mine")}]))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_full_pipeline(self):
+        t = self.tmp
+        bb = str(t / "bb" / "tiny.json")
+        cli.main(["embed", "--backbone", bb, "--sources", str(t / "sources.json"), "--out", str(t / "emb.npz"), "--augment", "0.3"])
+        z = np.load(t / "emb.npz")
+        self.assertEqual(z["X"].shape, (320, 64))
+        self.assertTrue(np.allclose(np.linalg.norm(z["X"], axis=1), 1, atol=1e-5))
+        self.assertEqual(set(z["split"].tolist()), {"train", "val", "test"})
+
+        cli.main(["train", "--embeds", str(t / "emb.npz"), "--backbone", bb, "--out", str(t / "heads" / "tiny"), "--version", "2026.12.22.0000"])
+        rep = json.loads((t / "heads" / "tiny" / "report.json").read_text())
+        self.assertGreater(rep["metrics"]["auc"], 0.9)
+        self.assertLess(rep["thr"]["sus"], rep["thr"]["ai"])
+        head = json.loads((t / "heads" / "tiny" / "head.json").read_text())
+        self.assertEqual(head["format"], 1)
+        self.assertEqual(head["dim"], 64)
+        self.assertLessEqual(head["anchors"]["n"], 200)
+        self.assertEqual(len(base64.b64decode(head["anchors"]["q"])), head["anchors"]["n"] * 64)
+
+        cli.main(["select", "--heads", str(t / "heads"), "--out", str(t / "sel.json")])
+        cli.main(["publish", "--selected", str(t / "sel.json"), "--repo", "me/jinjja", "--out", str(t / "dist1")])
+        d1 = json.loads((t / "dist1" / "decision.json").read_text())
+        self.assertTrue(d1["publish"])
+        self.assertTrue(d1["backbone_changed"])
+        man = json.loads((t / "dist1" / "manifest.json").read_text())
+        self.assertEqual(man["head"]["url"], "https://github.com/me/jinjja/releases/download/model-2026.12.22.0000/head.json")
+        self.assertTrue(man["backbone"]["url"].startswith("https://github.com/me/jinjja/releases/download/backbone-tiny-"))
+        self.assertEqual(man["head"]["sha256"], backbones.sha256(t / "dist1" / "head.json"))
+
+        # 같은 모델을 다시 내려고 하면: 새 자료가 없으면 안 내보내고, 기여 자료가 쌓이면 내보내요.
+        cli.main(["publish", "--selected", str(t / "sel.json"), "--repo", "me/jinjja", "--out", str(t / "dist2"), "--current", str(t / "dist1"), "--embeds", str(t / "emb.npz"), "--new-items", "0"])
+        self.assertFalse(json.loads((t / "dist2" / "decision.json").read_text())["publish"])
+        cli.main(["publish", "--selected", str(t / "sel.json"), "--repo", "me/jinjja", "--out", str(t / "dist3"), "--current", str(t / "dist1"), "--embeds", str(t / "emb.npz"), "--new-items", "40"])
+        d3 = json.loads((t / "dist3" / "decision.json").read_text())
+        self.assertTrue(d3["publish"])
+        self.assertFalse(d3["backbone_changed"])
+        man3 = json.loads((t / "dist3" / "manifest.json").read_text())
+        self.assertEqual(man3["backbone"]["url"], man["backbone"]["url"])  # 백본이 같으면 예전 주소를 그대로
+
+        # 매달 새로 학습할 때: 배포된 백본으로 사양을 다시 만들고, 자료를 한 번 받아 백본 두 개로 동시에 요약해요.
+        cli.main(["spec", "--manifest", str(t / "dist1" / "manifest.json"), "--onnx", self.spec["path"], "--out", str(t / "re" / "tiny.json")])
+        re_spec = json.loads((t / "re" / "tiny.json").read_text())
+        self.assertEqual(re_spec["id"], self.spec["id"])
+        self.assertEqual(re_spec["file"], self.spec["file"])
+        build(t / "bb2" / "small.onnx", dim=32)
+        two = f"{t / 're' / 'tiny.json'},{t / 'bb2' / 'small.json'}"
+        cli.main(["embed", "--backbone", two, "--sources", str(t / "sources.json"), "--out", str(t / "multi"), "--augment", "0"])
+        self.assertEqual(np.load(t / "multi" / "tiny.npz")["X"].shape, (320, 64))
+        self.assertEqual(np.load(t / "multi" / "tiny.npz")["key"].tolist(), np.load(t / "multi" / "small.npz")["key"].tolist())
+
+        # 기여 자료를 섞어 학습: 기여 자료는 학습에만 쓰고 기준 예시에는 넣지 않아요.
+        X = z["X"]
+        rng = np.random.default_rng(5)
+        sel = rng.choice(len(X), 30, replace=False)
+        np.savez_compressed(t / "contrib.npz", X=X[sel], y=z["y"][sel].astype(float), w=np.full(30, 0.6), key=np.asarray([f"c{i}" for i in range(30)]))
+        cli.main(["train", "--embeds", str(t / "emb.npz"), "--backbone", bb, "--contrib", str(t / "contrib.npz"), "--out", str(t / "heads2"), "--version", "2026.12.29.0000"])
+        rep2 = json.loads((t / "heads2" / "report.json").read_text())
+        self.assertEqual(rep2["n_contrib"], 30)
+        self.assertEqual(rep2["metrics"]["n_test"], rep["metrics"]["n_test"])  # 시험 자료는 그대로
+
+        # 앱 테스트용 파일
+        GOLD.mkdir(exist_ok=True)
+        shutil.copy(t / "heads" / "tiny" / "head.json", GOLD / "head.json")
+        shutil.copy(t / "dist1" / "manifest.json", GOLD / "manifest.json")
+        h = pack.read_head(GOLD / "head.json")
+        w32 = np.frombuffer(base64.b64decode(head["w"]), "<f4").astype(np.float64)
+        cases = []
+        for e in X[:6]:
+            e64 = e.astype(np.float64)
+            e32 = (e64 / np.linalg.norm(e64)).astype(np.float32).astype(np.float64)
+            p = float(train.sigmoid(np.array([(w32 @ e32 + h["b"]) / h["T"]]))[0])
+            cases.append({"e": [float(v) for v in e], "p": p})
+        (GOLD / "head_cases.json").write_text(json.dumps(cases))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,204 @@
+"""판정 머리 학습: 로지스틱 회귀 + 확신 보정(온도) + 알림 기준값 + 기준 예시 고르기 + 시험 점수.
+
+기준값은 '진짜 사진을 AI라고 잘못 부르는 비율(오경보율)'로 정해요. 실제 피드에서 AI 비율은 모르니까
+그 비율에 흔들리지 않는 방법이에요.
+  - sus(노란색 '흔적이 보여요'): 진짜 사진의 10%까지만 넘는 값
+  - ai(알림): 진짜 사진의 2%까지만 넘는 값
+"""
+from __future__ import annotations
+
+import numpy as np
+
+
+def sigmoid(z):
+    return np.where(z >= 0, 1 / (1 + np.exp(-np.abs(z))), np.exp(-np.abs(z)) / (1 + np.exp(-np.abs(z))))
+
+
+def balanced_weights(y: np.ndarray, w: np.ndarray | None = None) -> np.ndarray:
+    w = np.ones(len(y)) if w is None else w.astype(np.float64)
+    out = w.copy()
+    for c in (0, 1):
+        m = y == c
+        if m.any():
+            out[m] = w[m] / w[m].sum() * (w.sum() / 2)
+    return out
+
+
+def fit_logreg(X: np.ndarray, y: np.ndarray, c: np.ndarray, lam: float, iters: int = 50) -> np.ndarray:
+    """뉴턴 방법. 반환: [w..., b] (b에는 벌점 없음)"""
+    N, D = X.shape
+    Xb = np.hstack([X.astype(np.float64), np.ones((N, 1))])
+    theta = np.zeros(D + 1)
+    reg = np.ones(D + 1)
+    reg[-1] = 0
+    C = c.sum()
+    for _ in range(iters):
+        p = sigmoid(Xb @ theta)
+        g = Xb.T @ (c * (p - y)) / C + lam * reg * theta
+        Wd = c * p * (1 - p) / C
+        H = (Xb.T * Wd) @ Xb + np.diag(lam * reg + 1e-9)
+        step = np.linalg.solve(H, g)
+        theta -= step
+        if np.linalg.norm(step) < 1e-7:
+            break
+    return theta
+
+
+def nll(z: np.ndarray, y: np.ndarray, c: np.ndarray | None = None) -> float:
+    c = np.ones(len(y)) if c is None else c
+    l = np.logaddexp(0, z) - y * z
+    return float((c * l).sum() / c.sum())
+
+
+def fit_temperature(z: np.ndarray, y: np.ndarray, c: np.ndarray | None = None) -> float:
+    grid = np.exp(np.linspace(np.log(0.2), np.log(5), 241))
+    losses = [nll(z / t, y, c) for t in grid]
+    return float(grid[int(np.argmin(losses))])
+
+
+def thresholds(p_real: np.ndarray, fpr_sus: float = 0.10, fpr_ai: float = 0.02) -> dict:
+    if len(p_real) < 10:
+        return {"sus": 0.6, "ai": 0.85}
+    sus = float(np.quantile(p_real, 1 - fpr_sus))
+    ai = float(np.quantile(p_real, 1 - fpr_ai))
+    sus = min(0.9, max(0.5, sus))
+    ai = min(0.99, max(sus + 0.05, ai, 0.7))
+    return {"sus": round(sus, 4), "ai": round(ai, 4)}
+
+
+def auc(y: np.ndarray, s: np.ndarray) -> float:
+    pos, neg = s[y == 1], s[y == 0]
+    if not len(pos) or not len(neg):
+        return float("nan")
+    order = np.argsort(np.concatenate([pos, neg]), kind="mergesort")
+    ranks = np.empty(len(order))
+    allv = np.concatenate([pos, neg])[order]
+    # 같은 점수는 평균 순위
+    i = 0
+    while i < len(allv):
+        j = i
+        while j + 1 < len(allv) and allv[j + 1] == allv[i]:
+            j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2 + 1
+        i = j + 1
+    rp = ranks[: len(pos)].sum()
+    return float((rp - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
+
+
+def ece(y: np.ndarray, p: np.ndarray, bins: int = 10) -> float:
+    edges = np.linspace(0, 1, bins + 1)
+    total = 0.0
+    for a, b in zip(edges[:-1], edges[1:]):
+        m = (p >= a) & ((p < b) if b < 1 else (p <= b))
+        if m.any():
+            total += m.mean() * abs(p[m].mean() - y[m].mean())
+    return float(total)
+
+
+def metrics(y: np.ndarray, p: np.ndarray, thr: dict) -> dict:
+    pos, neg = y == 1, y == 0
+    rate = lambda m, t: float((p[m] >= t).mean()) if m.any() else float("nan")
+    return {
+        "auc": round(auc(y, p), 4),
+        "acc": round(float(((p >= 0.5) == (y == 1)).mean()), 4),
+        "tpr_sus": round(rate(pos, thr["sus"]), 4),
+        "fpr_sus": round(rate(neg, thr["sus"]), 4),
+        "tpr_ai": round(rate(pos, thr["ai"]), 4),
+        "fpr_ai": round(rate(neg, thr["ai"]), 4),
+        "ece": round(ece(y, p), 4),
+        "n_test": int(len(y)),
+    }
+
+
+def group_report(y, p, groups, thr) -> dict:
+    out = {}
+    for g in sorted(set(groups)):
+        m = np.asarray([x == g for x in groups])
+        if m.sum() < 5:
+            continue
+        lab = int(round(y[m].mean()))
+        out[g] = {"n": int(m.sum()), "label": "ai" if lab else "real",
+                  "over_ai": round(float((p[m] >= thr["ai"]).mean()), 4),
+                  "over_sus": round(float((p[m] >= thr["sus"]).mean()), 4)}
+    return out
+
+
+def pick_anchors(X: np.ndarray, y: np.ndarray, groups: list[str], per_class: int = 100, seed: int = 0) -> np.ndarray:
+    """폰 안 학습 때 함께 복습할 기준 예시. 종류(group)가 고루 섞이게 골라요."""
+    rng = np.random.default_rng(seed)
+    chosen: list[int] = []
+    for c in (0, 1):
+        idx = np.flatnonzero(y == c)
+        if not len(idx):
+            continue
+        by: dict[str, list[int]] = {}
+        for i in rng.permutation(idx):
+            by.setdefault(groups[i], []).append(int(i))
+        lists = list(by.values())
+        take: list[int] = []
+        k = 0
+        while len(take) < min(per_class, len(idx)):
+            for l in lists:
+                if k < len(l) and len(take) < per_class:
+                    take.append(l[k])
+            k += 1
+        chosen += take
+    return np.asarray(sorted(chosen), dtype=np.int64)
+
+
+def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100):
+    """X: (N, D) 길이 1 요약값, y: 0/1, split: 'train'/'val'/'test', w: 자료별 무게(기여 자료는 낮게)"""
+    X = np.asarray(X, np.float64)
+    y = np.asarray(y, np.float64)
+    split = np.asarray(split)
+    w = np.ones(len(y)) if w is None else np.asarray(w, np.float64)
+    tr, va, te = split == "train", split == "val", split == "test"
+    if tr.sum() < 10 or va.sum() < 4 or te.sum() < 4:
+        raise ValueError("학습·확인·시험 자료가 너무 적어요.")
+    if len(set(y[tr])) < 2:
+        raise ValueError("학습 자료에 AI와 진짜가 모두 있어야 해요.")
+    c_tr = balanced_weights(y[tr], w[tr])
+    c_va = balanced_weights(y[va], w[va])
+    best = None
+    for lam in lams:
+        th = fit_logreg(X[tr], y[tr], c_tr, lam)
+        loss = nll(X[va] @ th[:-1] + th[-1], y[va], c_va)
+        if best is None or loss < best[0]:
+            best = (loss, lam, th)
+    _, lam, theta = best
+    # 확인 자료로 확신 보정 → 기준값
+    z_va = X[va] @ theta[:-1] + theta[-1]
+    T = fit_temperature(z_va, y[va], c_va)
+    p_va = sigmoid(z_va / T)
+    thr = thresholds(p_va[y[va] == 0])
+    # 시험 자료로 점수
+    p_te = sigmoid((X[te] @ theta[:-1] + theta[-1]) / T)
+    m = metrics(y[te], p_te, thr)
+    report = group_report(y[te], p_te, [g for g, s in zip(groups, split) if s == "test"], thr)
+    # 기준 예시는 믿을 수 있는 공개 자료에서만 골라요(익명 기여 자료는 빼요).
+    tr_idx = np.flatnonzero(tr & np.asarray([g != "contrib" for g in groups]))
+    a_local = pick_anchors(X[tr_idx], y[tr_idx], [groups[i] for i in tr_idx], anchors_per_class)
+    anchors = tr_idx[a_local]
+    return {"w": theta[:-1].astype(np.float32), "b": float(theta[-1]), "T": T, "thr": thr, "lam": lam,
+            "metrics": m, "groups": report, "anchors": anchors}
+
+
+def evaluate_head(head: dict, X, y) -> dict:
+    p = sigmoid((np.asarray(X, np.float64) @ np.asarray(head["w"], np.float64) + head["b"]) / head["T"])
+    return metrics(np.asarray(y, np.float64), p, head["thr"])
+
+
+def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20) -> tuple[bool, str]:
+    """새 모델을 내보낼지 정해요. 믿을 수 있는 시험 자료에서 나빠지면 절대 내보내지 않아요."""
+    if old is None:
+        return True, "첫 모델이에요."
+    if new["auc"] < old["auc"] - 0.002:
+        return False, f"시험 점수(AUC)가 떨어졌어요: {old['auc']} → {new['auc']}"
+    if new["fpr_ai"] > max(0.03, old["fpr_ai"] + 0.005):
+        return False, f"진짜를 AI로 잘못 알리는 비율이 늘었어요: {old['fpr_ai']} → {new['fpr_ai']}"
+    if new["tpr_ai"] < old["tpr_ai"] - 0.02:
+        return False, f"AI를 잡아내는 비율이 줄었어요: {old['tpr_ai']} → {new['tpr_ai']}"
+    better = new["auc"] > old["auc"] + 0.001 or new["tpr_ai"] > old["tpr_ai"] + 0.01
+    if not better and new_items < min_new:
+        return False, f"새 자료가 {new_items}개뿐이고 점수도 그대로예요."
+    return True, "시험 점수가 유지되거나 좋아졌어요."

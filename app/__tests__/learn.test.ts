@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { b64ToBytes, b64ToF32, bytesToB64, dequantize, f32ToB64, quantize } from '../src/core/b64';
 import { displayScore, l2norm, parseHead, prob, toNative, type Head } from '../src/core/head';
 import { addExamples, deserialize, effective, emptyPersonal, fit, forget, serialize, type Example } from '../src/core/learner';
-import { findLabels, scamCheck } from '../src/core/scam';
+import { AI_MARKS, findLabels, findMarks, markKey, scamCheck } from '../src/core/scam';
 import { prep, squareIn, testPattern } from '../src/core/prep';
 import { mb, parseManifest, planUpdate } from '../src/core/manifest';
 import { aggregate } from '../src/core/ondevice';
@@ -132,6 +132,28 @@ test('스스로 배우기: 예시가 적으면 그대로, 같은 장면 중복·
   // 새 전역 모델이 오면 보정값을 다시 맞춰요(재료는 그대로)
   const g2 = { ...makeHead(), version: 'g2' };
   assert.equal(fit(g2, full).base, 'g2');
+});
+
+test('워터마크 찾기: 줄 전체가 생성기 이름일 때만, @아이디는 빼고', () => {
+  assert.deepEqual(findMarks(['Sora', '@minsu_kim']), ['Sora']);
+  assert.deepEqual(findMarks(['Sora @minsu_kim']), ['Sora']);
+  assert.deepEqual(findMarks(['KLING AI']), ['Kling']);
+  assert.deepEqual(findMarks(['Veo']), ['Veo']);
+  assert.deepEqual(findMarks(['Veo 3.1']), ['Veo']);
+  assert.deepEqual(findMarks(['Hailuo AI', 'PixVerse']), ['Hailuo', 'PixVerse']);
+  // 문장 속 단어, 비슷한 다른 낱말은 세지 않아요
+  assert.deepEqual(findMarks(['Lo veo todos los días']), []);
+  assert.deepEqual(findMarks(['Sora와 함께하는 여행']), []);
+  assert.deepEqual(findMarks(['Pikachu']), []);
+  assert.deepEqual(findMarks(['fashion runway week']), []);
+  assert.deepEqual(findMarks(['']), []);
+  // 안드로이드 쪽 목록(Rules.kt)과 같은 이름·글자예요
+  const kt = readFileSync(join(__dirname, '../modules/jinjja-native/android/src/main/java/com/jinjja/nat/Rules.kt'), 'utf8');
+  for (const m of AI_MARKS) {
+    const line = `"${m.name}" to setOf(${m.keys.map(k => `"${k}"`).join(', ')})`;
+    assert.ok(kt.includes(line), `Rules.kt에 없어요: ${line}`);
+  }
+  assert.equal(markKey('  Sora · @a.b_c  '), 'sora');
 });
 
 test('AI 표시 찾기: 짧은 표시 줄만, 띄어쓰기 무시', () => {

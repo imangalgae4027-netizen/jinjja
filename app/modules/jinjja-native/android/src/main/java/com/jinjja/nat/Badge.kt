@@ -27,6 +27,7 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
     const val SUS = 3  // AI 의심
     const val AI = 4   // AI 같아요, AI 표시 있어요
     const val UNSURE = 5 // 판단이 어려워요
+    const val CHECK = 6  // 살펴보는 중(새 영상이 떠서 AI가 계산하는 동안)
   }
 
   private val wm: WindowManager? = ctx.getSystemService(WindowManager::class.java)
@@ -136,6 +137,7 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
       LOW -> { bg = 0xDD0F2A2E.toInt(); fg = 0xFFFFFFFF.toInt(); dc = 0xFF5EEAD4.toInt() }
       NONE -> { bg = 0xB3000000.toInt(); fg = 0xFFE5E7EB.toInt(); dc = 0xFF9CA3AF.toInt() }
       UNSURE -> { bg = 0xDD1E293B.toInt(); fg = 0xFFFFFFFF.toInt(); dc = 0xFF93C5FD.toInt() }
+      CHECK -> { bg = 0xB3000000.toInt(); fg = 0xFFFFFFFF.toInt(); dc = 0xFF60A5FA.toInt() }
       else -> { bg = 0x99000000.toInt(); fg = 0xFFD1D5DB.toInt(); dc = 0xFF6B7280.toInt() }
     }
     root?.setBackground(pill(bg))

@@ -14,6 +14,26 @@ export const AI_LABELS: string[] = [
   // 틱톡: 자동 표시 'AI 생성', 크리에이터 표시 '크리에이터가 AI 생성으로 라벨 지정함'
   'AI 생성', '크리에이터가 AI 생성으로 라벨 지정함',
   'AI-generated', 'AI generated', 'Made with AI', 'Creator labeled as AI-generated', 'Made with Google AI',
+  'Imagined with AI', 'AI生成',
+];
+
+// AI 영상·사진 생성기가 화면에 남기는 워터마크 글자. 안드로이드 감시 서비스(Rules.kt DEFAULT_MARKS)와 같아요.
+// 한 줄이 워터마크 글자'만'일 때만 맞다고 봐요(@아이디는 빼고 봐요). 그래서 'Lo veo'(스페인어 문장) 같은 건 세지 않아요.
+export const AI_MARKS: { name: string; keys: string[] }[] = [
+  { name: 'Sora', keys: ['sora', 'sora2', 'openaisora'] },
+  { name: 'Veo', keys: ['veo', 'veo2', 'veo3', 'veo31', 'googleveo'] },
+  { name: 'Kling', keys: ['kling', 'klingai', '可灵', '可灵ai'] },
+  { name: 'Hailuo', keys: ['hailuo', 'hailuoai', '海螺ai'] },
+  { name: 'Vidu', keys: ['vidu', 'viduai'] },
+  { name: 'PixVerse', keys: ['pixverse', 'pixverseai'] },
+  { name: 'Pika', keys: ['pika', 'pikaart'] },
+  { name: 'Jimeng', keys: ['jimeng', 'jimengai', '即梦', '即梦ai', 'dreamina'] },
+  { name: 'Runway', keys: ['runwayml', 'runwaygen3', 'runwaygen4'] },
+  { name: 'Luma', keys: ['lumaai', 'dreammachine', 'lumadreammachine'] },
+  { name: 'HeyGen', keys: ['heygen'] },
+  { name: 'Synthesia', keys: ['synthesia'] },
+  { name: 'Hedra', keys: ['hedra'] },
+  { name: 'Grok Imagine', keys: ['grokimagine'] },
 ];
 
 export const SCAM_PATTERNS: Record<ScamFlag, string> = {
@@ -49,6 +69,21 @@ export function findLabels(lines: string[]): string[] {
   return out;
 }
 
+const HANDLE = /@[A-Za-z0-9_.]+/g;
+const MARK_SEP = /[|·•:\-–—_*#©®™.,]/g;
+export const markKey = (line: string) => squash(String(line || '').replace(HANDLE, ' ').replace(MARK_SEP, ' '));
+
+// 워터마크: 줄 전체가 생성기 이름(과 @아이디)일 때만. 예: 'Sora @minsu', 'KLING AI', 'Veo'
+export function findMarks(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const k = markKey(raw);
+    if (!k || k.length > 24) continue;
+    for (const m of AI_MARKS) if (m.keys.includes(k) && !out.includes(m.name)) out.push(m.name);
+  }
+  return out;
+}
+
 export interface ScamResult {
   level: 'none' | 'caution' | 'danger';
   flags: ScamFlag[];
@@ -65,5 +100,5 @@ export function scamCheck(text: string): ScamResult {
 
 // 안드로이드 감시 서비스에 넘겨줄 설정 일부
 export function rulesForNative() {
-  return { aiLabels: AI_LABELS, scam: SCAM_PATTERNS, hard: HARD };
+  return { aiLabels: AI_LABELS, aiMarks: AI_MARKS, scam: SCAM_PATTERNS, hard: HARD };
 }

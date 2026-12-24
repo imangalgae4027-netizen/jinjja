@@ -203,6 +203,8 @@ class JinjjaNativeModule : Module() {
         "alerts" to (j?.optInt("alerts", 0) ?: 0),
         "model" to (j?.optString("model", "") ?: ""),
         "engine" to (j?.optString("engine", "") ?: ""),
+        "inferMs" to (j?.optLong("inferMs", 0L) ?: 0L).toDouble(),
+        "sceneMs" to (j?.optLong("sceneMs", 0L) ?: 0L).toDouble(),
       )
     }
 

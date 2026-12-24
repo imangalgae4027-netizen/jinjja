@@ -19,11 +19,35 @@ class Config(
   val exclude: Set<String> = emptySet(), // 쉬는 앱
   val badge: Boolean = true,            // 화면 구석 표시 보이기
   val bigScene: Int = 20,               // 장면 지문이 이만큼(64비트 중) 달라지면 새 장면으로 보고 바로 다시 살펴봐요
-  val recheckMs: Long = 12_000L,        // 같은 장면이 이어지면 이 간격으로만 다시 살펴봐요
-  val ocrEveryMs: Long = 15_000L,       // 화면 글자 읽기는 새 장면일 때, 이 간격보다 자주 하지 않아요
+  val recheckMs: Long = 8_000L,         // 같은 장면이 이어지면 이 간격으로만 다시 살펴봐요
+  val ocrEveryMs: Long = 6_000L,        // 화면 글자 읽기는 새 장면일 때, 이 간격보다 자주 하지 않아요
+  val burst: Int = 3,                   // 새 영상은 장면 몇 개를 잇달아 보고 모아서 판단해요
+  val marks: List<Pair<String, Set<String>>> = DEFAULT_MARKS, // AI 생성기 워터마크(이름, 맞춰 볼 글자들)
 ) {
   companion object {
     private fun squash(s: String) = s.replace(Regex("\\s+"), "").lowercase()
+
+    // AI 영상·사진 생성기가 화면에 남기는 워터마크 글자. 앱의 src/core/scam.ts AI_MARKS와 같아요.
+    // 한 줄이 워터마크 글자'만'일 때만 맞다고 봐요(@아이디는 빼고 봐요). 긴 문장 속 단어는 세지 않아요.
+    val DEFAULT_MARKS: List<Pair<String, Set<String>>> = listOf(
+      "Sora" to setOf("sora", "sora2", "openaisora"),
+      "Veo" to setOf("veo", "veo2", "veo3", "veo31", "googleveo"),
+      "Kling" to setOf("kling", "klingai", "可灵", "可灵ai"),
+      "Hailuo" to setOf("hailuo", "hailuoai", "海螺ai"),
+      "Vidu" to setOf("vidu", "viduai"),
+      "PixVerse" to setOf("pixverse", "pixverseai"),
+      "Pika" to setOf("pika", "pikaart"),
+      "Jimeng" to setOf("jimeng", "jimengai", "即梦", "即梦ai", "dreamina"),
+      "Runway" to setOf("runwayml", "runwaygen3", "runwaygen4"),
+      "Luma" to setOf("lumaai", "dreammachine", "lumadreammachine"),
+      "HeyGen" to setOf("heygen"),
+      "Synthesia" to setOf("synthesia"),
+      "Hedra" to setOf("hedra"),
+      "Grok Imagine" to setOf("grokimagine"),
+    )
+    private val HANDLE = Regex("@[A-Za-z0-9_.]+")
+    private val MARK_SEP = Regex("[|·•:\\-–—_*#©®™.,]")
+    fun markKey(line: String): String = squash(MARK_SEP.replace(HANDLE.replace(line, " "), " "))
 
     fun parse(j: JSONObject?): Config {
       val o = j ?: JSONObject()
@@ -41,13 +65,22 @@ class Config(
       o.optJSONObject("scam")?.let { s ->
         s.keys().forEach { k -> try { scam.add(k to Regex(s.getString(k), RegexOption.IGNORE_CASE)) } catch (ex: Exception) {} }
       }
+      val marks = ArrayList<Pair<String, Set<String>>>()
+      o.optJSONArray("aiMarks")?.let { a ->
+        for (i in 0 until a.length()) {
+          val m = a.optJSONObject(i) ?: continue
+          val keys = HashSet<String>()
+          m.optJSONArray("keys")?.let { k -> for (x in 0 until k.length()) keys.add(k.getString(x)) }
+          if (m.optString("name").isNotEmpty() && keys.isNotEmpty()) marks.add(m.optString("name") to keys)
+        }
+      }
       val hard = HashSet<String>()
       o.optJSONArray("hard")?.let { a -> for (i in 0 until a.length()) hard.add(a.getString(i)) }
       val exclude = HashSet<String>()
       o.optJSONArray("exclude")?.let { a -> for (i in 0 until a.length()) exclude.add(a.getString(i)) }
       return Config(
         targets, names,
-        o.optLong("intervalMs", 3000L).coerceIn(1500L, 60_000L),
+        o.optLong("intervalMs", 1200L).coerceIn(800L, 60_000L),
         o.optInt("sameScene", 10).coerceIn(0, 40),
         o.optInt("consecutive", 2).coerceIn(1, 6),
         o.optLong("cooldownMs", 90_000L).coerceIn(10_000L, 3_600_000L),
@@ -58,8 +91,10 @@ class Config(
         exclude,
         o.optBoolean("badge", true),
         o.optInt("bigScene", 20).coerceIn(8, 48),
-        o.optLong("recheckMs", 12_000L).coerceIn(4_000L, 120_000L),
-        o.optLong("ocrEveryMs", 15_000L).coerceIn(5_000L, 300_000L),
+        o.optLong("recheckMs", 8_000L).coerceIn(4_000L, 120_000L),
+        o.optLong("ocrEveryMs", 6_000L).coerceIn(3_000L, 300_000L),
+        o.optInt("burst", 3).coerceIn(1, 6),
+        if (marks.isEmpty()) DEFAULT_MARKS else marks,
       )
     }
   }
@@ -74,6 +109,17 @@ class Config(
         val slack = if (key.length < 8) 6 else 14
         if (line.contains(key) && line.length <= key.length + slack && text !in out) out.add(text)
       }
+    }
+    return out
+  }
+
+  // 워터마크: 줄 전체가 생성기 이름(과 @아이디)일 때만. 예: 'Sora @minsu', 'KLING AI', 'Veo'
+  fun findMarks(lines: List<String>): List<String> {
+    val out = ArrayList<String>()
+    for (raw in lines) {
+      val k = markKey(raw)
+      if (k.isEmpty() || k.length > 24) continue
+      for ((name, keys) in marks) if (k in keys && name !in out) out.add(name)
     }
     return out
   }

@@ -111,6 +111,7 @@ else
   log "꺼짐 기록: 없음"
 fi
 log "엔진 상태: $(cat "$OUT/engine.json" | head -c 300)"
+log "AI 계산: $(grep -o 'model ready cfg=[0-9] threads=[0-9]* in [0-9]*ms' "$OUT/logcat.txt" | tail -1) · CPU $(sh_ "nproc" || echo ?)개"
 # 결과 파일을 못 받아 볼 때를 위해, 꺼진 곳과 엔진 기록을 실행 기록에도 남겨요.
 echo "==== 엔진·살펴보기 기록"; cat "$OUT/engine-log.txt" 2>/dev/null | tail -40
 echo "==== 꺼진 곳(logcat)"; [ -f "$OUT/crash.txt" ] && head -150 "$OUT/crash.txt"

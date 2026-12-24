@@ -2,7 +2,7 @@
 // 결과 모양은 judge.ts의 AIResult와 같아서, 판정 합치기(combine)와 결과 카드를 그대로 써요.
 import type { AIResult } from './judge';
 import { displayScore, type Thresholds } from './head';
-import { findLabels, scamCheck } from './scam';
+import { findLabels, scamCheck, findMarks } from './scam';
 
 export interface ShotScore {
   t: number | null; // 영상 장면 시간(초), 사진은 null
@@ -23,7 +23,8 @@ export function aggregate({ kind, shots, thr, lines, model, modelVersion = '' }:
   modelVersion?: string;
 }): AIResult {
   const text = lines.join('\n').trim();
-  const labels = findLabels(lines);
+  // 플랫폼 AI 표시('AI 정보' 등)와 생성기 워터마크(Sora, Veo, Kling 등)
+  const labels = [...findLabels(lines), ...findMarks(lines).map(m => `${m} 워터마크`)];
   const scam = scamCheck(text);
   const views = shots.filter(s => s.tile === 0);
   const tiles = shots.filter(s => s.tile > 0 && s.p !== null);

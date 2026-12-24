@@ -7,6 +7,9 @@ import type { ModelState } from '../ai/models';
 import { isEngineProblem, problemLabel, type Problem } from '../ai/monitor';
 import { shadow, type Palette } from './theme';
 
+// 밀리초 → '1.4' 같은 초(소수 한 자리)
+const secs = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1);
+
 export type Phase = 'off' | 'starting' | 'stopping' | 'on' | 'stuck';
 
 // 화면 상태를 하나로 정리해요. stuckMs: 접근성은 켜졌는데 돌지 않은 시간
@@ -56,6 +59,12 @@ export function StatusCard({
         <View style={s.chips}>
           <View style={[s.chip, { backgroundColor: p.greybg }]}><Text style={[s.chipText, { color: p.ink }]}>살펴본 장면 {st.scans}</Text></View>
           <View style={[s.chip, { backgroundColor: p.greybg }]}><Text style={[s.chipText, { color: p.ink }]}>알림 {st.alerts}</Text></View>
+          {st.sceneMs ? (
+            <View style={[s.chip, { backgroundColor: p.greybg }]}><Text style={[s.chipText, { color: p.ink }]}>새 영상 첫 표시 {secs(st.sceneMs)}초</Text></View>
+          ) : null}
+          {st.inferMs ? (
+            <View style={[s.chip, { backgroundColor: p.greybg }]}><Text style={[s.chipText, { color: p.ink }]}>AI 계산 {secs(st.inferMs)}초</Text></View>
+          ) : null}
         </View>
       ) : null}
 
@@ -131,7 +140,7 @@ export function StatusCard({
 // 처음 켤 때 한 번 보여 주는 안내(구글 플레이 규칙: 따로 된 화면, 무엇을 보고 어떻게 쓰는지, 동의 받기)
 export function ConsentModal({ p, visible, onAgree, onCancel }: { p: Palette; visible: boolean; onAgree: () => void; onCancel: () => void }) {
   const items: [string, string][] = [
-    ['무엇을 보나요', '몇 초마다(보통 3초) 지금 보고 있는 화면을 한 장 보고, 어떤 앱이 앞에 떠 있는지 봐요. 홈 화면·설정·이 앱에서는 쉬어요.'],
+    ['무엇을 보나요', '1~2초마다 지금 보고 있는 화면을 한 장 보고, 어떤 앱이 앞에 떠 있는지 봐요. 새 영상이 뜰 때만 AI가 자세히 살펴봐요. 홈 화면·설정·이 앱에서는 쉬어요.'],
     ['어떻게 쓰나요', '화면에 사진이나 영상이 있으면 휴대폰 안의 AI로 AI 흔적을 살펴보고, 화면 구석 표시와 알림으로 알려 드려요.'],
     ['밖으로 보내나요', '아니요. 본 화면은 저장하지 않고 바로 버려요. 알림이 뜬 장면만 작은 사진으로 이 휴대폰에 14일 동안(50개까지) 남고, 앱에서 언제든 지울 수 있어요.'],
     ['다른 앱을 조작하나요', '아니요. 다른 앱을 대신 누르거나 글을 읽어 가지 않아요.'],

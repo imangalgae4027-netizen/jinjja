@@ -54,12 +54,13 @@ export function writeConfig() {
     exclude: SKIP_APPS,
     names: APP_NAMES,
     badge: badgeOn(),    // 화면 구석 표시
-    intervalMs: 3000,    // 보통 3초에 한 번 화면을 봐요(바뀐 게 없거나 느린 기기·절전·발열 때는 더 천천히)
+    intervalMs: 1200,    // 1.2초에 한 번 화면을 봐요(가벼운 일). 새 영상을 빨리 알아채려고요. 바뀐 게 없거나 절전·발열 때는 더 천천히
     sameScene: 10,       // 장면 지문이 10비트 이하로 다르면 멈춘 화면(다시 살펴보지 않아요)
-    bigScene: 20,        // 장면 지문이 20비트 넘게 달라지면 새 장면(다음 영상)으로 보고 다시 살펴봐요
-    recheckMs: 12_000,   // 같은 영상은 12초에 한 번만 다시 살펴봐요
-    ocrEveryMs: 15_000,  // 화면 글자 읽기는 새 장면일 때, 15초에 한 번까지만
-    consecutive: 2,      // 1분 30초 안에 '강하게 의심' 장면이 2번 나와야 알림
+    bigScene: 20,        // 장면 지문이 20비트 넘게 달라지면 새 장면(다음 영상)으로 보고 바로 살펴봐요
+    burst: 3,            // 새 영상은 장면 3개를 잇달아 보고, 그 평균으로 판단해요
+    recheckMs: 8_000,    // 그 뒤 같은 영상은 8초에 한 번만 다시 살펴봐요(계산이 느린 휴대폰은 더 드물게)
+    ocrEveryMs: 6_000,   // 화면 글자 읽기(AI 표시·워터마크)는 새 영상마다, 6초에 한 번까지만
+    consecutive: 2,      // 한 영상의 장면 2개 이상을 모은 점수가 '강하게 의심'이어야 알림
     cooldownMs: 90_000,  // 알림 사이 최소 1분 30초
     minBattery: 15,      // 충전 중이 아니고 배터리 15% 미만이면 쉬어요
     ocr: true,
@@ -178,7 +179,7 @@ export function problemText(list: Problem[], extra = ''): string {
     i ? `기기: ${i.device}, 안드로이드 SDK ${i.sdk}, 설치: ${i.installer || '알 수 없음'}` : '',
     e ? `AI 엔진: 방식 ${e.cfg}, 멈춤 ${e.fails}번${e.broken ? ', 쉬는 중' : ''}${e.ocrOff ? ', 글자 읽기 끔' : ''}${e.last ? `\n마지막: ${e.last.slice(0, 400)}` : ''}` : '',
     engineCheckLine(lastEngineCheck()),
-    (() => { const m = monitorState(); return [m.engine ? `살펴보기 엔진 점검: ${m.engine}` : '', m.model ? `살펴보기 마지막 문제: ${m.model}` : ''].filter(Boolean).join('\n'); })(),
+    (() => { const m = monitorState(); return [m.engine ? `살펴보기 엔진 점검: ${m.engine}` : '', m.inferMs ? `살펴보기 속도: AI 계산 ${Math.round(m.inferMs)}ms, 새 영상 첫 표시 ${Math.round(m.sceneMs || 0)}ms` : '', m.model ? `살펴보기 마지막 문제: ${m.model}` : ''].filter(Boolean).join('\n'); })(),
   ];
   const body = list.map(x => {
     const mem = x.rssKb ? ` · 메모리 ${Math.round(x.rssKb / 1024)}MB` : '';

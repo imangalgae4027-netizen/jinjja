@@ -107,15 +107,16 @@ jobs:
       matrix:
         include:
           # 안드로이드 7.x 가상 폰은 메모리 4GB로는 부팅이 끝나지 않아서 2GB로 시험해요(그 시절 휴대폰도 2~3GB였어요).
-          - { name: android-7, api: 24, img: google_apis, arch: x86_64, ram: 2048 }
-          - { name: android-7-x86, api: 24, img: google_apis, arch: x86, ram: 2048 }
-          - { name: android-7.1, api: 25, img: google_apis, arch: x86_64, ram: 2048 }
-          - { name: android-8, api: 26, img: google_apis, arch: x86_64, ram: 4096 }
-          - { name: android-9, api: 28, img: google_apis, arch: x86_64, ram: 4096 }
-          - { name: android-11, api: 30, img: google_apis, arch: x86_64, ram: 4096 }
-          - { name: android-13, api: 33, img: google_apis, arch: x86_64, ram: 4096 }
-          - { name: android-15-16kb, api: 35, img: google_apis_ps16k, arch: x86_64, ram: 4096 }
-          - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096 }
+          - { name: android-7, api: 24, img: google_apis, arch: x86_64, ram: 2048, cores: 2 }
+          - { name: android-7-x86, api: 24, img: google_apis, arch: x86, ram: 2048, cores: 2 }
+          - { name: android-7.1, api: 25, img: google_apis, arch: x86_64, ram: 2048, cores: 2 }
+          - { name: android-8, api: 26, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
+          - { name: android-9, api: 28, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
+          - { name: android-11, api: 30, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
+          # 코어 8개로 켜서 AI 계산을 코어 4개로 나눠 하는 것도 시험해요(실제 CPU는 4개라 느려도 괜찮아요).
+          - { name: android-13, api: 33, img: google_apis, arch: x86_64, ram: 4096, cores: 8 }
+          - { name: android-15-16kb, api: 35, img: google_apis_ps16k, arch: x86_64, ram: 4096, cores: 4 }
+          - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096, cores: 6 }
     steps:
       - uses: actions/checkout@v5
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
@@ -161,7 +162,7 @@ jobs:
       - name: 가상 폰 켜고 점검
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |
-          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores 2 > /tmp/emu.txt 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores ${{ matrix.cores }} > /tmp/emu.txt 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           # 가상 폰이 켜지지 않으면 기다리지 않고 기록을 남기고 끝내요.
           start=$SECONDS

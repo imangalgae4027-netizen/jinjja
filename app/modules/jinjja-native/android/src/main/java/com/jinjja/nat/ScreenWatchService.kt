@@ -30,6 +30,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executor
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -94,10 +96,16 @@ class ScreenWatchService : AccessibilityService() {
   private var lastApp: String? = null
   private var lastHash = 0L
   private var hasHash = false
-  private var ema = -1.0
   private var labelUntil = 0L
+  private var labelText = ""     // 지금 장면에서 찾은 AI 표시·워터마크
   private var lastOcrAt = 0L
-  private val recent = ArrayDeque<Pair<Long, Double>>()
+  // 지금 보고 있는 영상(장면) 하나에 대한 기록: 장면 몇 개를 잇달아 보고 그 평균으로 판단해요.
+  private val sceneLogits = ArrayList<Double>()
+  private var sceneAt = 0L       // 이 장면이 처음 보인 때
+  private var sceneId = 0L       // 장면 번호(새 영상마다 하나씩)
+  private var alertedScene = -1L // 이미 알린 장면(같은 영상으로 두 번 알리지 않아요)
+  private var ocrScene = -1L     // 글자를 읽어 본 장면
+  private var sceneMs = 0L       // 새 영상이 보인 뒤 첫 표시까지 걸린 시간(평균)
   private var lastAlertAt = 0L
   private var shownState = -1
   private var shownText = ""
@@ -153,7 +161,8 @@ class ScreenWatchService : AccessibilityService() {
       Store.writeText(this, "watch.json", JSONObject()
         .put("running", running).put("pid", Process.myPid()).put("since", since)
         .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
-        .put("model", engineNote.take(300)).put("engine", engineCheck.take(200)).toString())
+        .put("model", engineNote.take(300)).put("engine", engineCheck.take(200))
+        .put("inferMs", inferMs).put("sceneMs", sceneMs).toString())
     } catch (e: Throwable) {
     }
   }
@@ -425,10 +434,11 @@ class ScreenWatchService : AccessibilityService() {
     if (app != lastApp) {
       lastApp = app
       prevGrid = null
-      recent.clear()
       hasHash = false
-      ema = -1.0
+      sceneLogits.clear()
+      sceneAt = 0L
       labelUntil = 0L
+      labelText = ""
       lastInferAt = 0L
     }
     val found = Region.find(px, w, h, prevGrid, mask)
@@ -445,8 +455,21 @@ class ScreenWatchService : AccessibilityService() {
     val newScene = dist >= cfg.bigScene // 다음 영상, 장면 전환
     val since = now - lastInferAt
     val moved = dist > cfg.sameScene // 조금이라도 움직였는지(멈춘 사진은 다시 볼 필요가 없어요)
-    // 같은 장면은 표시를 그대로 두고, 새 장면이어도 너무 자주는 살펴보지 않아요.
-    if (!(newScene && since >= minGap()) && !(moved && since >= recheck())) {
+    val frames = sceneLogits.size
+    // 새 영상은 바로 살펴보고, 이어서 장면 몇 개(burst)를 더 봐서 모아 판단해요. 그 뒤에는 가끔만 다시 봐요.
+    val due = when {
+      newScene -> since >= minGap()
+      moved && frames < cfg.burst -> since >= burstGap()
+      moved -> since >= recheck()
+      else -> false
+    }
+    if (newScene && sceneAt <= lastInferAt) {
+      sceneAt = now // 새 영상이 처음 보인 때(첫 표시까지 걸린 시간을 재요)
+      labelUntil = 0L
+      labelText = ""
+    }
+    if (!due) {
+      if (newScene) show(Badge.CHECK, "살펴보는 중")
       quiet++
       return pace()
     }
@@ -456,6 +479,7 @@ class ScreenWatchService : AccessibilityService() {
     val dir = Store.dir(this)
     val spec = Detector.specOf(dir) ?: return cfg.intervalMs * 5
     val head = Detector.head(dir, spec.dim) ?: return cfg.intervalMs * 5
+    if (newScene) show(Badge.CHECK, "살펴보는 중")
     val t0 = SystemClock.elapsedRealtime()
     val rgb = Detector.prepRgb(px, w, h, spec.size, found.rect)
     val e = try {
@@ -474,12 +498,28 @@ class ScreenWatchService : AccessibilityService() {
     lastInferAt = now
     val p = head.prob(e)
     scans++
-    if (newScene) labelUntil = 0L // 아주 다른 장면(다음 영상)
+    if (newScene) {
+      sceneLogits.clear()
+      sceneId++
+    }
+    // 장면마다의 점수를 로짓(log-odds)으로 모아 평균을 내요. 한 장면만 이상한 경우에 덜 흔들려요.
+    sceneLogits.add(logit(p))
+    while (sceneLogits.size > 6) sceneLogits.removeAt(0)
+    val pScene = sigmoid(sceneLogits.average())
+    val n = sceneLogits.size
+    val shownAt = System.currentTimeMillis()
+    if (n == 1 && sceneAt > 0) {
+      val ms = shownAt - sceneAt
+      sceneMs = if (sceneMs == 0L) ms else (sceneMs * 3 + ms) / 4
+    }
+    showScene(pScene, head, now)
     var labels = emptyList<String>()
     var flags = emptyList<String>()
-    // 화면 글자 읽기('AI 정보' 표시, 돈 얘기)는 새 장면에서만, 15초에 한 번까지만 해요.
-    if (cfg.ocr && newScene && now - lastOcrAt >= cfg.ocrEveryMs) {
+    // 화면 글자 읽기(플랫폼 'AI 정보' 표시, 생성기 워터마크, 돈 얘기)는 새 영상의 첫 장면에서, 너무 자주는 하지 않아요.
+    // AI 판단 표시를 먼저 띄운 뒤에 읽어서, 표시가 늦어지지 않아요.
+    if (cfg.ocr && ocrScene != sceneId && now - lastOcrAt >= cfg.ocrEveryMs) {
       lastOcrAt = now
+      ocrScene = sceneId
       // 글자 읽기는 AI 엔진에 맡겨요. 화면 사진을 앱 전용 임시 파일로 넘기고, 다 읽으면 지워요.
       val lines = try {
         val f = File(getCacheDir(), "ocr-watch.jpg")
@@ -488,29 +528,43 @@ class ScreenWatchService : AccessibilityService() {
       } catch (ex: Throwable) {
         emptyList<String>()
       }
-      labels = cfg.findLabels(lines)
+      val marks = cfg.findMarks(lines)
+      labels = cfg.findLabels(lines) + marks.map { "$it 워터마크" }
       flags = cfg.scamFlags(lines.joinToString("\n"))
-      if (labels.isNotEmpty()) labelUntil = now + cfg.recheckMs
-    }
-    ema = if (ema < 0 || newScene) p else ema * 0.5 + p * 0.5
-    when {
-      labels.isNotEmpty() || now < labelUntil -> show(Badge.AI, "AI 표시 있어요")
-      ema >= head.thrAi -> show(Badge.AI, "AI 같아요 · ${head.score(ema)}점")
-      ema >= head.thrSus -> show(Badge.SUS, "AI 의심 · ${head.score(ema)}점")
-      ema >= head.thrLow -> show(Badge.UNSURE, "판단이 어려워요")
-      else -> show(Badge.LOW, "AI 흔적 적어요")
+      if (labels.isNotEmpty()) {
+        labelUntil = now + 120_000L // 같은 영상이 이어지는 동안(새 영상이 뜨면 지워요)
+        labelText = if (marks.isNotEmpty()) "AI 워터마크 · ${marks[0]}" else "AI 표시 있어요"
+        showScene(pScene, head, now)
+      }
     }
     if (labels.isNotEmpty()) {
-      // 플랫폼이 'AI 정보'라고 표시한 장면은 정답이 확실해서, 앱이 스스로 배우는 재료로 넘겨요.
+      // 플랫폼이 'AI 정보'라고 표시했거나 생성기 워터마크가 있는 장면은 정답이 확실해서, 앱이 스스로 배우는 재료로 넘겨요.
       Store.appendLine(this, "queue.jsonl", JSONObject()
         .put("t", now).put("e", Detector.b64(e)).put("y", 1).put("src", "platform")
         .put("app", app ?: "").put("key", "plat:" + java.lang.Long.toHexString(hash)).toString())
       emit("onLearn", mapOf("src" to "platform"))
     }
-    try { decide(app ?: "", p, labels, flags, e, bmp, head) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
+    try { decide(app ?: "", pScene, n, labels, flags, e, bmp, head) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
     saveState()
     return pace()
   }
+
+  private fun showScene(pScene: Double, head: Head, now: Long) {
+    when {
+      labelText.isNotEmpty() && now < labelUntil -> show(Badge.AI, labelText)
+      pScene >= head.thrAi -> show(Badge.AI, "AI 같아요 · ${head.score(pScene)}점")
+      pScene >= head.thrSus -> show(Badge.SUS, "AI 의심 · ${head.score(pScene)}점")
+      pScene >= head.thrLow -> show(Badge.UNSURE, "판단이 어려워요")
+      else -> show(Badge.LOW, "AI 흔적 적어요")
+    }
+  }
+
+  private fun logit(p: Double): Double {
+    val q = min(1.0 - 1e-4, max(1e-4, p))
+    return ln(q / (1.0 - q))
+  }
+
+  private fun sigmoid(z: Double): Double = if (z >= 0) 1.0 / (1.0 + exp(-z)) else exp(z) / (1.0 + exp(z))
 
   // 엔진이 '쉬는 중'(여러 번 멈춤)인지: 같은 앱 버전·같은 모델일 때만이에요.
   private fun engineResting(): Boolean {
@@ -532,29 +586,33 @@ class ScreenWatchService : AccessibilityService() {
     }
   }
 
-  // 다음에 화면을 볼 때까지 기다리는 시간. 느린 기기·바뀐 게 없을 때·절전·발열 때는 길게.
+  // 다음에 화면을 볼 때까지 기다리는 시간. 화면 한 장 보기는 가벼워서 자주 보고(새 영상을 빨리 알아채려고),
+  // 무거운 AI 계산은 아래 간격(minGap·burstGap·recheck)으로만 해요. 바뀐 게 없을 때·절전·발열 때는 길게.
   private fun pace(): Long {
-    var d = max(cfg.intervalMs, inferMs * 3)
+    var d = cfg.intervalMs
     if (quiet >= 3) d = max(d, cfg.intervalMs * 2)
+    if (quiet >= 12) d = max(d, cfg.intervalMs * 3)
     if (powerSave()) d *= 2
     if (warm()) d *= 2
     return min(d, 15_000L)
   }
 
-  // 같은 장면을 다시 살펴보는 간격, 새 장면이라도 이어서 살펴볼 수 있는 가장 짧은 간격
-  private fun recheck(): Long = max(cfg.recheckMs, inferMs * 12)
-  private fun minGap(): Long = max(4_000L, inferMs * 4)
+  // AI 계산 간격: 새 영상은 바로(앞 계산이 끝난 뒤), 이어 보는 장면은 계산 시간의 1.5배마다,
+  // 같은 영상이 이어지면 가끔만. 계산이 느린 휴대폰일수록 사이를 넓혀 휴대폰이 뜨거워지지 않게 해요.
+  private fun minGap(): Long = max(800L, inferMs)
+  private fun burstGap(): Long = max(1_000L, inferMs * 3 / 2)
+  private fun recheck(): Long = max(cfg.recheckMs, inferMs * 8)
 
-  private fun decide(app: String, p: Double, labels: List<String>, flags: List<String>, e: FloatArray, bmp: Bitmap, head: Head) {
+  private fun decide(app: String, p: Double, frames: Int, labels: List<String>, flags: List<String>, e: FloatArray, bmp: Bitmap, head: Head) {
     val now = System.currentTimeMillis()
-    recent.addLast(now to p)
-    while (recent.size > 6 || (recent.isNotEmpty() && now - recent.first().first > 90_000L)) recent.removeFirst()
-    val strong = recent.count { it.second >= head.thrAi }
     val danger = cfg.scamDanger(flags)
-    val fire = labels.isNotEmpty() || strong >= cfg.consecutive || (p >= head.thrSus && danger)
-    if (!fire || now - lastAlertAt < cfg.cooldownMs) return
+    // 알림: AI 표시·워터마크가 있거나, 한 영상의 장면 여러 개(consecutive개 이상)를 모은 점수가 'AI 같아요'일 때.
+    // 돈 얘기(위험 문구)가 함께 나오면 'AI 의심'에서도 알려요. 같은 영상으로는 한 번만 알려요.
+    val strong = frames >= cfg.consecutive && p >= head.thrAi
+    val fire = labels.isNotEmpty() || strong || (p >= head.thrSus && danger)
+    if (!fire || alertedScene == sceneId || now - lastAlertAt < cfg.cooldownMs) return
     lastAlertAt = now
-    recent.clear()
+    alertedScene = sceneId
     val id = "a" + java.lang.Long.toString(now, 36)
     val score = head.score(p)
     val name = cfg.names[app] ?: "보고 있는 앱"

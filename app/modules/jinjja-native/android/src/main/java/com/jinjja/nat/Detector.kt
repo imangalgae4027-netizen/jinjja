@@ -120,10 +120,22 @@ object Detector {
 
   // 방식(cfg)마다 엔진 설정이 달라요. 어떤 휴대폰에서 한 방식이 꺼지면 다음 방식을 써요.
   //  0: 가장 빠른 기본 설정  1: 최적화 줄이고 미리 포장·메모리 풀 끄기  2: 최적화 없이 가장 단순하게
+  // AI 계산에 쓰는 CPU 코어 수. 코어가 8개 넘는 휴대폰은 4개, 6개면 3개, 4개면 2개를 써서 빨리 끝내고 쉬어요
+  // (영상 재생은 따로 있는 영상 칩이 해서 느려지지 않아요). 가장 조심스러운 방식(cfg 2)은 1개만 써요.
+  fun threads(cfg: Int = 0): Int {
+    if (cfg >= 2) return 1
+    val n = try { Runtime.getRuntime().availableProcessors() } catch (e: Throwable) { 1 }
+    return when {
+      n >= 8 -> 4
+      n >= 6 -> 3
+      n >= 4 -> 2
+      else -> 1
+    }
+  }
+
   private fun options(cfg: Int): OrtSession.SessionOptions {
     val opts = OrtSession.SessionOptions()
-    // 한 개의 코어만 써요. 항상 살펴보기가 유튜브 같은 앱을 느리게 하지 않게요.
-    opts.setIntraOpNumThreads(1)
+    opts.setIntraOpNumThreads(threads(cfg))
     opts.setInterOpNumThreads(1)
     // 일이 끝난 뒤 코어를 붙잡고 기다리지(spin) 않게 해요.
     try { opts.addConfigEntry("session.intra_op.allow_spinning", "0") } catch (ex: Exception) {}

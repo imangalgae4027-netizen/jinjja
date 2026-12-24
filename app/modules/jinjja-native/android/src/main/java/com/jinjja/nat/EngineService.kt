@@ -104,7 +104,7 @@ class EngineService : Service() {
         Guard.end(this)
       }
       if (ok) {
-        if (!loaded) Log.i(TAG, "model ready cfg=$cfg in ${SystemClock.elapsedRealtime() - t0}ms")
+        if (!loaded) Log.i(TAG, "model ready cfg=$cfg threads=${Detector.threads(cfg)} in ${SystemClock.elapsedRealtime() - t0}ms")
         return cfg
       }
       Log.w(TAG, "model not ready cfg=$cfg step=$step: ${Detector.lastError}")

@@ -4,7 +4,8 @@ import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 // running: 지금 돌고 있어요, enabled: 휴대폰 설정(접근성)에서 켜져 있어요
 // enabled인데 running이 아니면: 켜는 중이거나, 앱이 멈춘 뒤 안드로이드가 살펴보기를 멈춰 둔 거예요.
-export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number; model?: string; engine?: string };
+// inferMs: AI 계산 한 번(평균), sceneMs: 새 영상이 보인 뒤 첫 표시까지(평균). 둘 다 밀리초, 아직 없으면 0
+export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number; model?: string; engine?: string; inferMs?: number; sceneMs?: number };
 
 export type InstallInfo = { installer: string; sideloaded: boolean; sdk: number; device: string };
 

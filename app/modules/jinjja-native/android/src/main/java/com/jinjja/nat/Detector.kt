@@ -16,7 +16,8 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 // 백본 사양(model.json): 앱이 manifest.json의 backbone 부분을 그대로 써 둬요.
-class Spec(val input: String, val output: String, val size: Int, val mean: FloatArray, val std: FloatArray, val dim: Int)
+// check: 정해진 무늬 사진을 넣었을 때 나와야 하는 요약값(모델을 만든 컴퓨터에서 계산). 휴대폰에서 엔진이 제대로 도는지 볼 때 써요.
+class Spec(val input: String, val output: String, val size: Int, val mean: FloatArray, val std: FloatArray, val dim: Int, val check: FloatArray?)
 
 // 판정 머리(head.json): 앱의 src/core/head.ts toNative() 형식
 // thrLow 아래: 'AI 흔적 적어요', thrLow~thrSus: '판단이 어려워요', thrSus~thrAi: 'AI 의심', thrAi 이상: 'AI 같아요'
@@ -54,6 +55,8 @@ class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, 
   }
 }
 
+// 폰 안 AI 모델(ONNX Runtime). AI 엔진 프로세스(:engine)에서만 모델을 메모리에 올려요.
+// 앱 화면·항상 살펴보기 프로세스는 이 객체의 '사진 준비(prepRgb)'와 '사양·판정 머리 읽기'만 써요(모델은 안 올려요).
 object Detector {
   private val lock = Any()
   // 계산(embed)은 읽기 잠금, 모델 바꾸기(ensure·close)는 쓰기 잠금: 돌고 있는 계산 중에 모델을 닫지 않아요.
@@ -62,11 +65,14 @@ object Detector {
   private var session: OrtSession? = null
   private var spec: Spec? = null
   private var modelStamp = 0L
-  private var failStamp = 0L
+  private var modelCfg = -1
+  private var failKey = ""
   @Volatile var lastError = ""
     private set
   private var head: Head? = null
   private var headStamp = 0L
+  private var specCache: Spec? = null
+  private var specStamp = 0L
 
   fun ready(): Boolean = synchronized(lock) { session != null && spec != null }
 
@@ -76,64 +82,115 @@ object Detector {
     val j = JSONObject(specFile.readText())
     val mean = j.getJSONArray("mean")
     val std = j.getJSONArray("std")
+    val dim = j.getInt("dim")
+    // 예전 모델에는 check가 없어요. 그때는 숫자가 정상인지(비어 있지 않은지)만 봐요.
+    val check = j.optJSONObject("check")?.let { c ->
+      val a = c.optJSONArray("embed")
+      if (c.optInt("pattern") != 1 || a == null || a.length() != dim) null
+      else FloatArray(dim) { a.getDouble(it).toFloat() }
+    }
+    val size = j.getInt("size")
+    if (size < 16 || size > 1024 || dim <= 0) throw IllegalArgumentException("모델 사양이 이상해요(size=$size, dim=$dim).")
     return Spec(
-      j.getString("input"), j.getString("output"), j.getInt("size"),
-      FloatArray(3) { mean.getDouble(it).toFloat() }, FloatArray(3) { std.getDouble(it).toFloat() }, j.getInt("dim"),
+      j.getString("input"), j.getString("output"), size,
+      FloatArray(3) { mean.getDouble(it).toFloat() }, FloatArray(3) { std.getDouble(it).toFloat() }, dim, check,
     )
   }
 
-  // 모델 파일이 제대로 있는지만 가볍게 봐요(큰 모델을 메모리에 올리지 않아요). 앱이 켜질 때 써요.
-  fun check(dir: File): Int {
-    val model = File(dir, "model.onnx")
-    val specFile = File(dir, "model.json")
-    if (!model.exists() || !specFile.exists() || model.length() < 1_000_000L) return 0
-    return try { readSpec(specFile).dim } catch (e: Throwable) { lastError = e.toString(); 0 }
+  // 사양(model.json)만 읽어요. 파일이 바뀌면 다시 읽어요. 없거나 깨졌으면 null
+  fun specOf(dir: File): Spec? = synchronized(lock) {
+    val f = File(dir, "model.json")
+    val st = Store.stamp(f)
+    if (st == 0L) {
+      specCache = null
+      specStamp = 0L
+    } else if (st != specStamp) {
+      specCache = try { readSpec(f) } catch (e: Throwable) { lastError = e.toString(); null }
+      specStamp = st
+    }
+    specCache
   }
 
-  // 모델 파일이 바뀌었으면 다시 읽어요. 준비되면 true. 실패해도 앱이 꺼지지 않게 예외를 밖으로 던지지 않아요.
-  fun ensure(dir: File, force: Boolean = false): Boolean {
+  // 모델 파일이 제대로 있는지만 가볍게 봐요(큰 모델을 메모리에 올리지 않아요).
+  fun check(dir: File): Int {
+    val model = File(dir, "model.onnx")
+    if (!model.exists() || model.length() < 1_000_000L) return 0
+    return specOf(dir)?.dim ?: 0
+  }
+
+  // 방식(cfg)마다 엔진 설정이 달라요. 어떤 휴대폰에서 한 방식이 꺼지면 다음 방식을 써요.
+  //  0: 가장 빠른 기본 설정  1: 최적화 줄이고 미리 포장·메모리 풀 끄기  2: 최적화 없이 가장 단순하게
+  private fun options(cfg: Int): OrtSession.SessionOptions {
+    val opts = OrtSession.SessionOptions()
+    // 한 개의 코어만 써요. 항상 살펴보기가 유튜브 같은 앱을 느리게 하지 않게요.
+    opts.setIntraOpNumThreads(1)
+    opts.setInterOpNumThreads(1)
+    // 일이 끝난 뒤 코어를 붙잡고 기다리지(spin) 않게 해요.
+    try { opts.addConfigEntry("session.intra_op.allow_spinning", "0") } catch (ex: Exception) {}
+    try { opts.addConfigEntry("session.inter_op.allow_spinning", "0") } catch (ex: Exception) {}
+    when (cfg) {
+      0 -> opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+      1 -> {
+        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+        try { opts.addConfigEntry("session.disable_prepacking", "1") } catch (ex: Exception) {}
+        try { opts.setCPUArenaAllocator(false) } catch (ex: Exception) {}
+        try { opts.setMemoryPatternOptimization(false) } catch (ex: Exception) {}
+      }
+      else -> {
+        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+        try { opts.addConfigEntry("session.disable_prepacking", "1") } catch (ex: Exception) {}
+        try { opts.setCPUArenaAllocator(false) } catch (ex: Exception) {}
+        try { opts.setMemoryPatternOptimization(false) } catch (ex: Exception) {}
+      }
+    }
+    return opts
+  }
+
+  // 모델을 메모리에 올리고 자체 점검까지 해요. 준비되면 true. 예외를 밖으로 던지지 않아요.
+  // onStep: 지금 하는 일('load', 'selftest')을 꺼짐 보호막에 알려요.
+  fun ensure(dir: File, cfg: Int, onStep: (String) -> Unit = {}): Boolean {
     val model = File(dir, "model.onnx")
     val specFile = File(dir, "model.json")
     if (!model.exists() || !specFile.exists()) {
-      rw.writeLock().lock()
-      try { synchronized(lock) { closeLocked() } } finally { rw.writeLock().unlock() }
+      close()
+      lastError = "AI 모델이 아직 없어요."
       return false
     }
     val st = Store.stamp(model) * 7 + Store.stamp(specFile)
+    val key = "$st/$cfg"
     synchronized(lock) {
-      if (!force && session != null && st == modelStamp) return true
-      if (!force && session == null && st == failStamp) return false // 같은 파일로 또 실패하지 않게
+      if (session != null && st == modelStamp && cfg == modelCfg) return true
+      if (session == null && key == failKey) return false // 같은 파일·같은 방식으로 또 실패하지 않게
     }
     rw.writeLock().lock()
     try {
       synchronized(lock) {
-        if (!force && session != null && st == modelStamp) return true
+        if (session != null && st == modelStamp && cfg == modelCfg) return true
         closeLocked()
       }
+      var sess: OrtSession? = null
       return try {
         val s = readSpec(specFile)
         val e = OrtEnvironment.getEnvironment()
-        val opts = OrtSession.SessionOptions()
-        // 한 개의 코어만 써요. 항상 살펴보기가 유튜브 같은 앱을 느리게 하지 않게(낮은 우선순위 스레드에서 돌아요).
-        opts.setIntraOpNumThreads(1)
-        opts.setInterOpNumThreads(1)
-        // 일이 끝난 뒤 코어를 붙잡고 기다리지(spin) 않게 해요.
-        try { opts.addConfigEntry("session.intra_op.allow_spinning", "0") } catch (ex: Exception) {}
-        try { opts.addConfigEntry("session.inter_op.allow_spinning", "0") } catch (ex: Exception) {}
-        opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        val sess = e.createSession(model.absolutePath, opts)
+        onStep("load")
+        sess = options(cfg).use { opts -> e.createSession(model.absolutePath, opts) }
+        onStep("selftest")
+        val bad = selfTest(e, sess, s)
+        if (bad != null) throw IllegalStateException("자체 점검 실패: $bad")
         synchronized(lock) {
           session = sess
           env = e
           spec = s
           modelStamp = st
-          failStamp = 0L
+          modelCfg = cfg
+          failKey = ""
         }
         lastError = ""
         true
       } catch (t: Throwable) {
-        synchronized(lock) { failStamp = st }
-        lastError = t.toString()
+        try { sess?.close() } catch (x: Throwable) {}
+        synchronized(lock) { failKey = key }
+        lastError = t.toString().take(500)
         false
       }
     } finally {
@@ -141,7 +198,15 @@ object Detector {
     }
   }
 
-  fun head(dir: File): Head? = synchronized(lock) {
+  // 사용자가 '다시 해 보기'를 누르면 같은 파일로 실패했던 기억도 지워요.
+  fun clearFail() = synchronized(lock) { failKey = "" }
+
+  fun close() {
+    rw.writeLock().lock()
+    try { synchronized(lock) { closeLocked() } } finally { rw.writeLock().unlock() }
+  }
+
+  fun head(dir: File, dim: Int): Head? = synchronized(lock) {
     val f = File(dir, "head.json")
     val st = Store.stamp(f)
     if (st == 0L) {
@@ -151,7 +216,7 @@ object Detector {
       head = try { Head.parse(JSONObject(f.readText())) } catch (e: Throwable) { null }
       headStamp = st
     }
-    head?.takeIf { it.dim == (spec?.dim ?: it.dim) }
+    head?.takeIf { dim <= 0 || it.dim == dim }
   }
 
   // 쓰기 잠금과 lock을 잡은 채로 불러요.
@@ -160,35 +225,89 @@ object Detector {
     session = null
     spec = null
     modelStamp = 0L
+    modelCfg = -1
   }
 
-  // ARGB 픽셀 → 길이 1로 맞춘 요약값. rect는 비율(x, y, w, h), 없으면 전체
-  fun embed(px: IntArray, width: Int, height: Int, rect: FloatArray?): FloatArray {
+  // 정해진 무늬(무늬 1): 빨강·초록·파랑 판마다 (x·7 + y·13 + c·29) mod 256
+  // 모델을 만드는 컴퓨터(learn/jinjja_learn/check.py)와 똑같이 만들어요.
+  fun testPattern(size: Int): ByteArray {
+    val plane = size * size
+    return ByteArray(3 * plane) { i ->
+      val c = i / plane
+      val p = i % plane
+      val y = p / size
+      val x = p % size
+      ((x * 7 + y * 13 + c * 29) and 0xff).toByte()
+    }
+  }
+
+  private fun run(e: OrtEnvironment, sess: OrtSession, s: Spec, rgb: ByteArray): FloatArray {
+    val input = normalize(rgb, s)
+    val tensor = OnnxTensor.createTensor(e, FloatBuffer.wrap(input), longArrayOf(1, 3, s.size.toLong(), s.size.toLong()))
+    try {
+      sess.run(mapOf(s.input to tensor)).use { res ->
+        @Suppress("UNCHECKED_CAST")
+        val out = (res.get(0).value as Array<FloatArray>)[0]
+        return out.copyOf()
+      }
+    } finally {
+      tensor.close()
+    }
+  }
+
+  // 휴대폰의 계산 결과가 모델을 만든 컴퓨터와 같은지 봐요. 괜찮으면 null, 아니면 이유
+  private fun selfTest(e: OrtEnvironment, sess: OrtSession, s: Spec): String? {
+    val out = run(e, sess, s, testPattern(s.size))
+    if (out.size != s.dim) return "dim=${out.size}"
+    var n = 0.0
+    for (v in out) {
+      if (v.isNaN() || v.isInfinite()) return "nan"
+      n += v.toDouble() * v.toDouble()
+    }
+    if (n < 1e-12) return "zero"
+    val ref = s.check ?: return null
+    var dot = 0.0
+    var rn = 0.0
+    for (i in out.indices) {
+      dot += out[i].toDouble() * ref[i].toDouble()
+      rn += ref[i].toDouble() * ref[i].toDouble()
+    }
+    val cos = dot / (sqrt(n) * sqrt(rn).coerceAtLeast(1e-12))
+    return if (cos >= 0.98) null else "cos=" + String.format(java.util.Locale.US, "%.3f", cos)
+  }
+
+  // 준비된 사진(prepRgb 결과) → 길이 1로 맞춘 요약값
+  fun embedRgb(rgb: ByteArray, size: Int): FloatArray {
     rw.readLock().lock()
     try {
       val (s, sess, e) = synchronized(lock) { Triple(spec, session, env) }
       if (s == null || sess == null || e == null) throw IllegalStateException("AI 모델이 아직 준비되지 않았어요.")
-      val input = prep(px, width, height, s, rect)
-      val tensor = OnnxTensor.createTensor(e, FloatBuffer.wrap(input), longArrayOf(1, 3, s.size.toLong(), s.size.toLong()))
-      try {
-        sess.run(mapOf(s.input to tensor)).use { res ->
-          @Suppress("UNCHECKED_CAST")
-          val out = (res.get(0).value as Array<FloatArray>)[0]
-          var n = 0.0
-          for (v in out) n += v.toDouble() * v.toDouble()
-          val norm = sqrt(n).takeIf { it > 0 } ?: 1.0
-          return FloatArray(out.size) { (out[it] / norm).toFloat() }
-        }
-      } finally {
-        tensor.close()
-      }
+      if (size != s.size || rgb.size != 3 * s.size * s.size) throw IllegalArgumentException("사진 크기가 모델과 달라요.")
+      val out = run(e, sess, s, rgb)
+      var n = 0.0
+      for (v in out) n += v.toDouble() * v.toDouble()
+      val norm = sqrt(n).takeIf { it > 0 && !it.isNaN() } ?: 1.0
+      return FloatArray(out.size) { (out[it] / norm).toFloat() }
     } finally {
       rw.readLock().unlock()
     }
   }
 
-  // src/core/prep.ts와 같은 순서: 영역 → 가운데 정사각형 → 상자 평균 k배 → 쌍선형 → 정규화(CHW)
-  fun prep(px: IntArray, width: Int, height: Int, s: Spec, rect: FloatArray?): FloatArray {
+  fun normalize(rgb: ByteArray, s: Spec): FloatArray {
+    val plane = s.size * s.size
+    val out = FloatArray(3 * plane)
+    for (c in 0 until 3) {
+      val m = s.mean[c].toDouble()
+      val d = s.std[c].toDouble()
+      val o = c * plane
+      for (i in 0 until plane) out[o + i] = (((rgb[o + i].toInt() and 0xff) / 255.0 - m) / d).toFloat()
+    }
+    return out
+  }
+
+  // ARGB 픽셀 → 모델 입력 크기의 사진(빨강·초록·파랑 판, 0~255). rect는 비율(x, y, w, h), 없으면 전체
+  // src/core/prep.ts와 같은 순서: 영역 → 가운데 정사각형 → 상자 평균 k배 → 쌍선형 → 반올림
+  fun prepRgb(px: IntArray, width: Int, height: Int, size: Int, rect: FloatArray?): ByteArray {
     var rx = 0
     var ry = 0
     var rw = width
@@ -202,9 +321,8 @@ object Detector {
     val side = min(rw, rh)
     val x0 = rx + (rw - side) / 2
     val y0 = ry + (rh - side) / 2
-    val size = s.size
     val k = max(1, side / size)
-    val m = side / k
+    val m = max(1, side / k)
     val red = DoubleArray(m * m * 3)
     val inv = 1.0 / (k * k)
     for (i in 0 until m) {
@@ -227,7 +345,7 @@ object Detector {
         red[o + 2] = sb * inv
       }
     }
-    val out = FloatArray(3 * size * size)
+    val out = ByteArray(3 * size * size)
     val scale = m.toDouble() / size
     val plane = size * size
     for (oy in 0 until size) {
@@ -246,7 +364,7 @@ object Detector {
           val d = red[(y2 * m + x1) * 3 + c]
           val e = red[(y2 * m + x2) * 3 + c]
           val v = (a * (1 - fx) + b * fx) * (1 - fy) + (d * (1 - fx) + e * fx) * fy
-          out[c * plane + oy * size + ox] = ((v / 255.0 - s.mean[c]) / s.std[c]).toFloat()
+          out[c * plane + oy * size + ox] = Math.round(v).toInt().coerceIn(0, 255).toByte()
         }
       }
     }

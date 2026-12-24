@@ -51,36 +51,55 @@ class JinjjaNativeModule : Module() {
     }
 
     // 사진 → 요약값(길이 1). rect: [x, y, w, h] 비율, 없으면 전체 가운데 정사각형
+    // 사진 풀기와 AI 모델 돌리기는 AI 엔진(:engine)이 해요. 엔진에 문제가 생겨도 앱은 꺼지지 않아요.
     AsyncFunction("embed") { uri: String, rect: List<Double>? ->
       try {
-        if (!Detector.ensure(Store.dir(ctx))) throw CodedException("no_model", "AI 모델을 아직 쓸 수 없어요. ${Detector.lastError}".trim(), null)
-        val (px, w, h) = Decode.pixelsOf(ctx, uri)
+        if (Detector.check(Store.dir(ctx)) <= 0) throw CodedException("no_model", "AI 모델을 아직 쓸 수 없어요.", null)
         val r = rect?.takeIf { it.size == 4 }?.map { it.toFloat() }?.toFloatArray()
-        Detector.embed(px, w, h, r).map { it.toDouble() }
+        Engine.embedUri(ctx, uri, r).map { it.toDouble() }
       } catch (e: CodedException) {
         throw e
-      } catch (e: OutOfMemoryError) {
-        Decode.forget()
-        throw CodedException("memory", "사진이 너무 커서 메모리가 모자라요.", null)
+      } catch (e: Engine.Err) {
+        throw CodedException(e.code, e.message ?: e.code, null)
       } catch (e: Throwable) {
         throw CodedException("embed_failed", e.message ?: e.toString(), null)
       }
     }
 
-    // 검사가 끝나면 기억해 둔 사진을 놓아줘요.
+    // 검사가 끝나면 엔진이 기억해 둔 사진을 놓아줘요.
     Function("forgetImage") {
-      Decode.forget()
+      try { Engine.forget(ctx) } catch (e: Throwable) {}
       true
     }
 
-    // 사진 속 글자(줄 단위)
+    // 사진 속 글자(줄 단위). 글자 읽기도 AI 엔진이 해요.
     AsyncFunction("readText") { uri: String ->
       try {
-        val bmp = Decode.load(ctx, uri, 2048)
-        try { TextReader.lines(bmp) } finally { bmp.recycle() }
+        Engine.readTextUri(ctx, uri)
       } catch (e: Throwable) {
         emptyList<String>()
       }
+    }
+
+    // AI 엔진 상태: 여러 번 멈춰서 쉬는지, 글자 읽기를 껐는지, 어떤 방식을 쓰는지
+    Function("engineState") {
+      val g = Guard.peek(ctx)
+      val same = g != null && g.optString("app") == Guard.appVersion(ctx) && g.optString("model") == Guard.modelKey(ctx)
+      val ev = g?.optJSONArray("events")
+      val last = if (ev != null && ev.length() > 0) ev.optJSONObject(ev.length() - 1) else null
+      mapOf(
+        "broken" to (same && g?.optBoolean("broken", false) == true),
+        "ocrOff" to (g?.optBoolean("ocrOff", false) == true && g.optString("app") == Guard.appVersion(ctx)),
+        "cfg" to (if (same) g?.optInt("cfg", 0) ?: 0 else 0),
+        "fails" to (if (same) g?.optInt("embedFails", 0) ?: 0 else 0),
+        "last" to (last?.toString() ?: ""),
+      )
+    }
+
+    // '다시 해 보기': 엔진 기록을 지우고 처음 방식부터 다시 해요.
+    AsyncFunction("resetEngine") {
+      try { Engine.reset(ctx) } catch (e: Throwable) {}
+      true
     }
 
     // 항상 살펴보기는 안드로이드 11부터 돼요(접근성으로 화면 한 장 보기).

@@ -104,6 +104,14 @@ async function downloadChecked(url: string, sha256: string, name: string, onProg
   return dest;
 }
 
+// 백본 사양(model.json): AI 엔진이 이 파일을 읽어요. 내용이 같으면 다시 쓰지 않아요
+// (파일이 바뀌면 엔진이 '새 모델'로 보고 처음 방식부터 다시 해요).
+function writeSpec(remote: Manifest) {
+  const b = remote.backbone;
+  const text = JSON.stringify({ id: b.id, input: b.input, output: b.output, size: b.size, mean: b.mean, std: b.std, dim: b.dim, ...(b.check ? { check: b.check } : {}) });
+  if (store.readText('model.json') !== text) store.writeText('model.json', text);
+}
+
 async function install(remote: Manifest, plan: UpdatePlan) {
   const pct = (what: string) => (p: number) => set({ busy: `${what} ${Math.round(p * 100)}%` });
   let head: Head | null = state.head;
@@ -116,8 +124,10 @@ async function install(remote: Manifest, plan: UpdatePlan) {
   if (plan.backbone) {
     set({ busy: 'AI 모델 받는 중 0%' });
     await downloadChecked(remote.backbone.url, remote.backbone.sha256, 'model.onnx', pct('AI 모델 받는 중'));
-    const b = remote.backbone;
-    store.writeJson('model.json', { id: b.id, input: b.input, output: b.output, size: b.size, mean: b.mean, std: b.std, dim: b.dim });
+    writeSpec(remote);
+  } else {
+    // 백본은 그대로지만 사양에 새 점검 자료가 생겼으면 사양 파일만 고쳐요(같으면 건드리지 않아요).
+    writeSpec(remote);
   }
   if (plan.head) {
     const next = store.file('global-head.next.json');

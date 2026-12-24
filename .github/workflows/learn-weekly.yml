@@ -54,7 +54,13 @@ jobs:
           python -m jinjja_learn.cli train --embeds work/embeds.npz --backbone work/backbone.json $C --out work/heads/current
           python -m jinjja_learn.cli select --heads work/heads --out work/selected.json
           NEW=0; [ -f work/contrib.state.json ] && NEW=$(python -c "import json;print(json.load(open('work/contrib.state.json')).get('new_since_publish',0))")
-          python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist --current current --embeds work/embeds.npz --new-items "$NEW"
+          # 지금 안내서에 휴대폰 자체 점검 자료(backbone.check)가 없으면 백본을 한 번 받아서 만들어요.
+          BB=""
+          if ! python -c "import json,sys;sys.exit(0 if json.load(open('current/manifest.json'))['backbone'].get('check') else 1)"; then
+            URL=$(python -c "import json;print(json.load(open('current/manifest.json'))['backbone']['url'])")
+            curl -fsSL --retry 3 "$URL" -o work/backbone.onnx && BB="--backbone-onnx work/backbone.onnx" || true
+          fi
+          python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist --current current --embeds work/embeds.npz --new-items "$NEW" $BB
           bash scripts/release.sh dist
           bash scripts/data.sh put-contrib
           python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY"

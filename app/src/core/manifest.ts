@@ -13,6 +13,8 @@ export interface BackboneSpec {
   mean: number[];
   std: number[];
   dim: number;
+  // 정해진 무늬 사진(무늬 1)의 요약값. 휴대폰의 AI 엔진이 모델을 만든 컴퓨터와 같게 계산하는지 스스로 점검할 때 써요.
+  check?: { pattern: 1; embed: number[] };
 }
 
 export interface Manifest {
@@ -45,11 +47,16 @@ export function parseManifest(json: unknown): Manifest {
   if (!isHttps(h.url)) bad('판정 머리 주소');
   if (typeof h.sha256 !== 'string' || !HEX64.test(h.sha256)) bad('판정 머리 확인값');
   if (!Number.isInteger(h.bytes) || h.bytes < 10 || h.bytes > 20_000_000) bad('판정 머리 크기');
+  // 점검 자료는 없어도 돼요(예전 안내서). 있으면 길이와 숫자를 확인하고, 이상하면 버려요(모델은 그대로 써요).
+  const c = b.check;
+  const check = c && c.pattern === 1 && Array.isArray(c.embed) && c.embed.length === b.dim && c.embed.every((x: unknown) => typeof x === 'number' && Number.isFinite(x))
+    ? { pattern: 1 as const, embed: c.embed as number[] }
+    : undefined;
   return {
     format: 1,
     version: String(j.version ?? ''),
     created: String(j.created ?? ''),
-    backbone: { id: b.id, url: b.url, sha256: b.sha256, bytes: b.bytes, input: b.input, output: b.output, size: b.size, mean: b.mean, std: b.std, dim: b.dim },
+    backbone: { id: b.id, url: b.url, sha256: b.sha256, bytes: b.bytes, input: b.input, output: b.output, size: b.size, mean: b.mean, std: b.std, dim: b.dim, ...(check ? { check } : {}) },
     head: { url: h.url, sha256: h.sha256, bytes: h.bytes, version: String(h.version ?? j.version ?? '') },
     notes: String(j.notes ?? ''),
   };

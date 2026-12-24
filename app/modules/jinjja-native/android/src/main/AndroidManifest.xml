@@ -28,6 +28,13 @@
           android:name="android.accessibilityservice"
           android:resource="@xml/jinjja_watch" />
     </service>
+    <!-- AI 엔진: AI 모델 돌리기·글자 읽기·사진 풀기만 하는 따로 떨어진 프로세스(:engine).
+         휴대폰 사정으로 엔진이 꺼져도 앱 화면과 항상 살펴보기는 꺼지지 않고, 엔진은 다시 켜져요.
+         같은 앱만 쓸 수 있어요(exported=false). -->
+    <service
+        android:name="com.jinjja.nat.EngineService"
+        android:process=":engine"
+        android:exported="false" />
     <receiver
         android:name="com.jinjja.nat.ActionReceiver"
         android:exported="false" />

@@ -8,6 +8,9 @@ export type MonitorState = { running: boolean; enabled: boolean; reason: string;
 
 export type InstallInfo = { installer: string; sideloaded: boolean; sdk: number; device: string };
 
+// AI 엔진(:engine 프로세스) 상태. broken: 여러 번 멈춰서 쉬는 중, ocrOff: 글자 읽기만 꺼 둠, cfg: 쓰는 방식(0~2)
+export type EngineState = { broken: boolean; ocrOff: boolean; cfg: number; fails: number; last: string };
+
 type Events = {
   onAlert: (e: { id: string }) => void;
   onMonitor: (e: { running: boolean; reason: string }) => void;
@@ -29,6 +32,8 @@ export interface JinjjaNativeModule {
   monitorState(): MonitorState;
   installInfo?(): InstallInfo;
   problems?(since: number): string;
+  engineState?(): EngineState;
+  resetEngine?(): Promise<boolean>;
   readAlerts(): string;
   takeQueue(): string;
   feedback(id: string, y: number): Promise<boolean>;

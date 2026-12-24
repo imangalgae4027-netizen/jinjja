@@ -51,6 +51,10 @@ public final class JinjjaNativeModule: Module {
       ["installer": "", "sideloaded": false, "sdk": 0, "device": "iPhone"]
     }
     Function("problems") { (since: Double) -> String in "[]" }
+    Function("engineState") { () -> [String: Any] in
+      ["broken": false, "ocrOff": false, "cfg": 0, "fails": 0, "last": ""]
+    }
+    AsyncFunction("resetEngine") { () -> Bool in true }
     Function("readAlerts") { () -> String in "" }
     Function("takeQueue") { () -> String in "" }
     AsyncFunction("feedback") { (id: String, y: Int) -> Bool in false }

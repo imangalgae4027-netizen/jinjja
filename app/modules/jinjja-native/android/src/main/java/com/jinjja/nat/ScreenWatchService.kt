@@ -42,6 +42,7 @@ import kotlin.math.roundToInt
 // 다른 앱을 대신 누르거나 조작하지 않아요(그런 기능은 아예 신청하지 않았어요).
 // 앱 화면과 다른 프로세스(:watch)에서 돌아요. 앱이 꺼져도 살펴보기는 계속되고, 메모리도 적게 써요.
 // 앱과는 파일로 이야기해요: 상태는 watch.json에 쓰고, 끄기 요청은 stop.flag로 받아요.
+// AI 모델 돌리기와 글자 읽기는 AI 엔진(:engine)에 맡겨요. 엔진이 휴대폰 사정으로 꺼져도 살펴보기는 꺼지지 않아요.
 // 어떤 오류가 나도 서비스가 죽지 않게 모든 일을 try로 감싸요(죽으면 안드로이드가 다시 켜 주지 않아요).
 class ScreenWatchService : AccessibilityService() {
   companion object {
@@ -104,12 +105,13 @@ class ScreenWatchService : AccessibilityService() {
   private var quiet = 0          // 바뀐 게 없던 횟수
   private var pxBuf: IntArray? = null
   private var lastSave = 0L
+  private var engineNote = ""     // AI 엔진에서 마지막으로 생긴 문제(앱 화면에 보여 줘요)
+  private var engineFails = 0     // 엔진 문제가 이어진 횟수(늘수록 천천히 다시 해 봐요)
+  private var warmed = ""         // 미리 모델을 올려 두라고 부탁한 모델
 
   override fun onCreate() {
     super.onCreate()
     Diag.install(this, "watch")
-    // 글자 읽기(ML Kit)는 보통 앱 프로세스에서만 저절로 준비돼요. 이 프로세스에서도 준비해요.
-    try { com.google.mlkit.common.MlKit.initialize(this) } catch (e: Throwable) {}
   }
 
   override fun onServiceConnected() {
@@ -123,6 +125,7 @@ class ScreenWatchService : AccessibilityService() {
     try { reloadConfig() } catch (e: Throwable) {}
     try { badge = Badge(this) { openApp() } } catch (e: Throwable) { badge = null; Log.w(TAG, "badge", e) }
     listenScreen()
+    try { Engine.bind(this) } catch (e: Throwable) {}
     running = true
     reason = ""
     since = System.currentTimeMillis()
@@ -143,7 +146,7 @@ class ScreenWatchService : AccessibilityService() {
       Store.writeText(this, "watch.json", JSONObject()
         .put("running", running).put("pid", Process.myPid()).put("since", since)
         .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
-        .put("model", Detector.lastError.take(300)).toString())
+        .put("model", engineNote.take(300)).toString())
     } catch (e: Throwable) {
     }
   }
@@ -199,6 +202,7 @@ class ScreenWatchService : AccessibilityService() {
     screenReceiver?.let { r -> try { unregisterReceiver(r) } catch (ex: Exception) {} }
     screenReceiver = null
     if (instance === this) instance = null
+    try { Engine.unbind() } catch (e: Throwable) {}
     saveState(true)
     if (was) emit("onMonitor", mapOf("running" to false, "reason" to why))
   }
@@ -287,10 +291,22 @@ class ScreenWatchService : AccessibilityService() {
       return
     }
     val dir = Store.dir(this)
-    if (!Detector.ensure(dir) || Detector.head(dir) == null) {
+    val spec = Detector.specOf(dir)
+    if (spec == null || Detector.check(dir) <= 0 || Detector.head(dir, spec.dim) == null) {
       show(Badge.REST, "AI 모델을 받아 주세요")
       schedule(cfg.intervalMs * 5)
       return
+    }
+    if (engineResting()) {
+      // 이 휴대폰에서 AI 엔진이 여러 번 멈췄어요. 앱에서 '다시 해 보기'를 누르거나 새 모델이 오면 다시 해 봐요.
+      show(Badge.REST, "AI 엔진 쉬는 중")
+      schedule(60_000L)
+      return
+    }
+    val key = Guard.modelKey(this)
+    if (warmed != key) {
+      warmed = key
+      try { Engine.warm(this) } catch (e: Throwable) {}
     }
     inFlight = true
     try {
@@ -411,9 +427,21 @@ class ScreenWatchService : AccessibilityService() {
     lastHash = hash
     hasHash = true
     val dir = Store.dir(this)
-    val head = Detector.head(dir) ?: return cfg.intervalMs * 5
+    val spec = Detector.specOf(dir) ?: return cfg.intervalMs * 5
+    val head = Detector.head(dir, spec.dim) ?: return cfg.intervalMs * 5
     val t0 = SystemClock.elapsedRealtime()
-    val e = Detector.embed(px, w, h, found.rect)
+    val rgb = Detector.prepRgb(px, w, h, spec.size, found.rect)
+    val e = try {
+      Engine.embedRgb(this, spec.size, rgb, true)
+    } catch (ex: Engine.Err) {
+      hasHash = false // 엔진이 돌아오면 같은 화면도 다시 살펴봐요
+      return engineTrouble(ex)
+    }
+    engineFails = 0
+    if (engineNote.isNotEmpty()) {
+      engineNote = ""
+      saveState(true)
+    }
     val took = SystemClock.elapsedRealtime() - t0
     inferMs = if (inferMs == 0L) took else (inferMs * 3 + took) / 4
     lastInferAt = now
@@ -425,10 +453,11 @@ class ScreenWatchService : AccessibilityService() {
     // 화면 글자 읽기('AI 정보' 표시, 돈 얘기)는 새 장면에서만, 15초에 한 번까지만 해요.
     if (cfg.ocr && newScene && now - lastOcrAt >= cfg.ocrEveryMs) {
       lastOcrAt = now
-      // 글자 읽기에는 복사본을 넘겨요. 읽기가 늦게 끝나도 지운 사진을 건드리지 않게요.
+      // 글자 읽기는 AI 엔진에 맡겨요. 화면 사진을 앱 전용 임시 파일로 넘기고, 다 읽으면 지워요.
       val lines = try {
-        val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
-        if (copy == null) emptyList() else TextReader.lines(copy)
+        val f = File(getCacheDir(), "ocr-watch.jpg")
+        FileOutputStream(f).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+        try { Engine.readTextFile(this, f.absolutePath, true) } finally { f.delete() }
       } catch (ex: Throwable) {
         emptyList<String>()
       }
@@ -454,6 +483,26 @@ class ScreenWatchService : AccessibilityService() {
     try { decide(app ?: "", p, labels, flags, e, bmp, head) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
     saveState()
     return pace()
+  }
+
+  // 엔진이 '쉬는 중'(여러 번 멈춤)인지: 같은 앱 버전·같은 모델일 때만이에요.
+  private fun engineResting(): Boolean {
+    val g = Guard.peek(this) ?: return false
+    return g.optBoolean("broken", false) && g.optString("model") == Guard.modelKey(this) && g.optString("app") == Guard.appVersion(this)
+  }
+
+  // AI 엔진에 문제가 생겼을 때: 표시를 '쉬는 중'으로 바꾸고, 문제가 이어질수록 천천히 다시 해 봐요.
+  // (엔진이 꺼졌다면 안드로이드가 다시 띄우고, 엔진은 다른 방식을 골라요.)
+  private fun engineTrouble(ex: Engine.Err): Long {
+    engineFails++
+    engineNote = "${ex.code}: ${ex.message ?: ""}"
+    saveState(true)
+    return when (ex.code) {
+      "no_model" -> { show(Badge.REST, "AI 모델을 받아 주세요"); cfg.intervalMs * 5 }
+      "engine_broken" -> { show(Badge.REST, "AI 엔진 쉬는 중"); 60_000L }
+      "bad_input" -> { show(Badge.REST, "잠시 쉬는 중"); cfg.intervalMs * 2 }
+      else -> { show(Badge.REST, "잠시 쉬는 중"); min(60_000L, 5_000L * engineFails) }
+    }
   }
 
   // 다음에 화면을 볼 때까지 기다리는 시간. 느린 기기·바뀐 게 없을 때·절전·발열 때는 길게.

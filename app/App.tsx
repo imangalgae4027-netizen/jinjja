@@ -21,7 +21,7 @@ import { installGlobalHandler, onFatal, record, safely } from './src/ai/errors';
 import { flushContrib, learn, syncFromMonitor, syncHead } from './src/ai/learn';
 import { MODEL_URL, checkForUpdate, getModelState, installPending, loadLocal, onModelState, type ModelState } from './src/ai/models';
 import {
-  GUIDE_RESTART, giveConsent, markProblemsSeen, monitorAvailable, monitorState, newProblems, notificationsAllowed, openAppInfo,
+  GUIDE_RESTART, engineState, giveConsent, markProblemsSeen, monitorAvailable, monitorState, newProblems, notificationsAllowed, openAppInfo, resetEngine,
   openWatchSettings, problemText, readAlerts, restrictedLikely, startMonitoring, stopMonitoring, writeConfig, type Alert, type Problem,
 } from './src/ai/monitor';
 import { combine, shareText, speechText, type Verdict } from './src/core/judge';
@@ -31,7 +31,7 @@ import { shadow, usePalette, type Palette } from './src/ui/theme';
 import { ResultCard } from './src/ui/ResultCard';
 import { WorkCard, type Steps } from './src/ui/WorkCard';
 import { AlertList } from './src/ui/Alerts';
-import { ConsentModal, ProblemCard, StatusCard, phaseOf } from './src/ui/Home';
+import { ConsentModal, EngineCard, ProblemCard, StatusCard, phaseOf } from './src/ui/Home';
 import { Settings } from './src/ui/Settings';
 import { Safe } from './src/ui/Safe';
 
@@ -102,6 +102,8 @@ function Main() {
   const [tried, setTried] = useState(false);
   const [stopping, setStopping] = useState(0);
   const [problems, setProblems] = useState<Problem[]>([]);
+  const [engineResting, setEngineResting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [, setTick] = useState(0);
   const busy = useRef(false);
   const ctl = useRef<AbortController | null>(null);
@@ -119,6 +121,7 @@ function Main() {
     if (st.enabled && !st.running) { if (!enabledAt.current) enabledAt.current = Date.now(); } else enabledAt.current = 0;
     if (st.running) setTried(false);
     setMon(st);
+    setEngineResting(!!engineState()?.broken);
     setAlerts(readAlerts());
     setTick(t => t + 1);
   }, []);
@@ -261,6 +264,14 @@ function Main() {
           try { Native?.forgetImage?.(); } catch { /* 이미 놓았어요 */ }
         }
       }
+      if (an && !an.embeds.length && an.engineError && !aiNote) {
+        aiNote = an.engineError === 'engine_broken'
+          ? '이 휴대폰에서 AI 엔진이 여러 번 멈춰서 쉬고 있어요. 이번에는 파일 기록과 화면 글자만 살펴봤어요.'
+          : an.engineError === 'no_model'
+            ? 'AI 모델을 아직 받지 않아서 파일 기록과 화면 글자만 살펴봤어요.'
+            : 'AI 엔진이 잠깐 멈췄다가 다시 켜졌어요. 한 번 더 검사해 주세요.';
+        setProblems(newProblems());
+      }
       if (!Native) aiNote = aiNote || 'Expo Go 시험 앱이라 파일 기록만 살펴봤어요. 진짜일까 앱으로 설치하면 폰 안 AI가 장면도 살펴봐요.';
 
       // ④ 판정 합치기
@@ -339,6 +350,12 @@ function Main() {
     Share.share({ message: problemText(problems, `앱 버전 ${VERSION}`) }).catch(() => {});
   };
 
+  const retryEngine = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    try { await resetEngine(); } finally { setRetrying(false); refresh(); }
+  };
+
   const stuckMs = enabledAt.current ? Date.now() - enabledAt.current : 0;
   const mphase = stopping ? 'stopping' : phaseOf(mon, stuckMs);
 
@@ -355,6 +372,7 @@ function Main() {
         </View>
 
         <ProblemCard p={p} list={problems} onSend={sendProblems} onClose={() => { markProblemsSeen(); setProblems([]); }} />
+        {engineResting ? <EngineCard p={p} busy={retrying} onSend={sendProblems} onRetry={retryEngine} /> : null}
 
         {monitorAvailable ? (
           <StatusCard

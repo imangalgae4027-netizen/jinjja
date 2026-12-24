@@ -12,6 +12,7 @@ import { getModelState } from './models';
 export interface Analysis {
   ai: AIResult;
   embeds: { e: Float32Array; p: number; t: number | null; tile: number }[];
+  engineError?: string; // AI 엔진이 장면을 하나도 못 살펴봤을 때 그 이유(engine_broken, engine_died ...)
 }
 
 export async function analyzeShots(
@@ -23,6 +24,7 @@ export async function analyzeShots(
   const head = getModelState().ready ? currentHead() : null;
   const scores: ShotScore[] = [];
   const embeds: Analysis['embeds'] = [];
+  let engineError = '';
   for (let i = 0; i < shots.length; i++) {
     if (signal?.aborted) break;
     const s = shots[i];
@@ -32,8 +34,17 @@ export async function analyzeShots(
         const e = l2norm(await Native.embed(s.uri, s.rect ? [s.rect.x, s.rect.y, s.rect.w, s.rect.h] : null));
         p = prob(head, e);
         embeds.push({ e, p, t: s.t, tile: s.tile });
-      } catch {
+      } catch (e) {
         p = null;
+        const code = String((e as { code?: string })?.code ?? '');
+        if (code && !engineError) engineError = code;
+        // 엔진이 여러 번 멈춰 쉬는 중이면 나머지 장면도 안 돼요. 기다리지 않고 바로 글자 읽기로 넘어가요.
+        if (code === 'engine_broken' || code === 'no_model') {
+          scores.push({ t: s.t, tile: s.tile, p: null });
+          for (let j = i + 1; j < shots.length; j++) scores.push({ t: shots[j].t, tile: shots[j].tile, p: null });
+          onProgress?.(shots.length, shots.length);
+          break;
+        }
       }
     }
     scores.push({ t: s.t, tile: s.tile, p });
@@ -52,7 +63,7 @@ export async function analyzeShots(
     }
   }
   const ai = aggregate({ kind, shots: scores, thr: head?.thr ?? { sus: 0.6, ai: 0.85 }, lines, model: !!head && embeds.length > 0, modelVersion: head?.version ?? '' });
-  return { ai, embeds };
+  return { ai, embeds, engineError: embeds.length ? undefined : engineError || undefined };
 }
 
 // 정답이 확실할 때 배울 장면: 사진은 전체 한 장, 영상은 정답 쪽으로 가장 뚜렷한 세 장

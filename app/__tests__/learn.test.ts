@@ -195,6 +195,9 @@ test('모델 안내서: 파이썬이 만든 manifest.json을 앱이 읽어요', 
   const m = parseManifest(JSON.parse(readFileSync(join(__dirname, '../../learn/tests/golden/manifest.json'), 'utf8')));
   assert.equal(m.backbone.input, 'pixel_values');
   assert.match(m.head.url, /^https:\/\/github\.com\/me\/jinjja\/releases\/download\/model-/);
+  // 휴대폰 AI 엔진 자체 점검 자료가 그대로 넘어와요(엔진이 model.json에서 읽어요).
+  assert.equal(m.backbone.check?.pattern, 1);
+  assert.equal(m.backbone.check?.embed.length, m.backbone.dim);
 });
 
 const SHA = 'a'.repeat(64);
@@ -215,6 +218,14 @@ test('모델 안내서: 검사와 업데이트 계획', () => {
   const newer = parseManifest({ ...manifest, head: { ...manifest.head, sha256: 'c'.repeat(64) } });
   assert.deepEqual(planUpdate(m, newer), { backbone: false, head: true });
   assert.equal(mb(23_000_000), '23MB');
+  // 점검 자료: 없어도 되고, 있으면 길이·숫자가 맞을 때만 받아요(이상하면 버리고 모델은 그대로 써요).
+  assert.equal(m.backbone.check, undefined);
+  const good = parseManifest({ ...manifest, backbone: { ...manifest.backbone, check: { pattern: 1, embed: Array(768).fill(0.036) } } });
+  assert.equal(good.backbone.check?.embed.length, 768);
+  const short = parseManifest({ ...manifest, backbone: { ...manifest.backbone, check: { pattern: 1, embed: [1, 2] } } });
+  assert.equal(short.backbone.check, undefined);
+  const nan = parseManifest({ ...manifest, backbone: { ...manifest.backbone, check: { pattern: 2, embed: Array(768).fill(0) } } });
+  assert.equal(nan.backbone.check, undefined);
 });
 
 const thr = { sus: 0.6, ai: 0.85 };

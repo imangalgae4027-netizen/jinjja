@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import backbones, contrib, data, pack, train
+from . import backbones, check, contrib, data, pack, train
 
 CONTRIB_SCALE = 0.5  # 기여 자료 한 장은 공개 데이터 한 장의 절반 무게
 
@@ -184,11 +184,26 @@ def cmd_publish(a):
     smaller = ""
     if old_backbone and old_backbone.get("bytes") and spec.get("bytes") and spec["bytes"] <= 0.8 * old_backbone["bytes"]:
         smaller = f"{old_backbone['bytes'] / 1e6:.0f}MB → {spec['bytes'] / 1e6:.0f}MB"
+    # 휴대폰 AI 엔진의 자체 점검 자료(backbone.check): 백본 파일이 있으면 계산하고, 백본이 같으면 지난 값을 그대로 써요.
+    chk = None
+    old_check = (old_backbone or {}).get("check")
+    if old_backbone and old_backbone.get("sha256") == spec["sha256"] and check.valid(old_check, spec["dim"]):
+        chk = old_check
+    else:
+        for p in (spec.get("path"), a.backbone_onnx):
+            if p and Path(p).exists() and backbones.sha256(p) == spec["sha256"]:
+                try:
+                    chk = check.reference(p, spec)
+                    break
+                except Exception as e:  # 점검 자료가 없어도 모델은 그대로 쓸 수 있어요
+                    print(f"[점검 자료] 만들지 못했어요: {type(e).__name__}: {str(e)[:200]}")
     upgrade = ""
+    if chk and old_backbone is not None and not check.valid(old_check, old_backbone.get("dim", 0)):
+        upgrade = "휴대폰이 AI 계산을 스스로 점검할 자료를 더했어요."
     if cur and (cur / "head.json").exists() and "low" in report.get("thr", {}):
         try:
             if "low" not in json.loads((cur / "head.json").read_text()).get("thr", {}):
-                upgrade = "'판단이 어려워요' 구간을 더했어요(답한 것 중 90% 이상 맞게)."
+                upgrade = " ".join(x for x in ("'판단이 어려워요' 구간을 더했어요(답한 것 중 90% 이상 맞게).", upgrade) if x)
         except Exception:
             pass
     ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller, upgrade=upgrade)
@@ -204,7 +219,8 @@ def cmd_publish(a):
         backbone_url = old_backbone["url"] if not backbone_changed else pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
         head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
         man = pack.manifest(report["version"], spec, backbone_url, head_url, backbones.sha256(sel / "head.json"), len(head_bytes),
-                            notes=f"AUC {new_m['auc']}, 답한 것 정확도 {new_m.get('decisive_acc')}, 답한 비율 {new_m.get('coverage')}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}")
+                            notes=f"AUC {new_m['auc']}, 답한 것 정확도 {new_m.get('decisive_acc')}, 답한 비율 {new_m.get('coverage')}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}",
+                            check=chk)
         (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
         decision["backbone_path"] = spec["path"] if backbone_changed else None
     (out / "decision.json").write_text(json.dumps(decision, ensure_ascii=False, indent=2))
@@ -220,7 +236,7 @@ def main(argv=None):
     s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)
     s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
     s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)
-    s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.set_defaults(f=cmd_publish)
+    s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.add_argument("--backbone-onnx"); s.set_defaults(f=cmd_publish)
     a = p.parse_args(argv)
     a.f(a)
 

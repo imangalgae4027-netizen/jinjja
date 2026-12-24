@@ -54,8 +54,8 @@ def version_now(now: dt.datetime | None = None) -> str:
     return now.strftime("%Y.%m.%d.%H%M")
 
 
-def manifest(version: str, backbone: dict, backbone_url: str, head_url: str, head_sha: str, head_bytes: int, notes: str = "") -> dict:
-    return {
+def manifest(version: str, backbone: dict, backbone_url: str, head_url: str, head_sha: str, head_bytes: int, notes: str = "", check: dict | None = None) -> dict:
+    m = {
         "format": FORMAT,
         "version": version,
         "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -67,6 +67,9 @@ def manifest(version: str, backbone: dict, backbone_url: str, head_url: str, hea
         "head": {"url": head_url, "sha256": head_sha, "bytes": int(head_bytes), "version": version},
         "notes": notes,
     }
+    if check:
+        m["backbone"]["check"] = check
+    return m
 
 
 def release_url(repo: str, tag: str, file: str) -> str:

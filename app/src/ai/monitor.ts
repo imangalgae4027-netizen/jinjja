@@ -3,7 +3,7 @@
 // AI 모델은 따로 받아요(와이파이면 저절로). 모델이 없으면 화면 구석에 'AI 모델을 받아 주세요'가 떠요.
 // 한 번 켜 두면 잠금을 풀어도, 휴대폰을 다시 켜도 계속 살펴봐요. 살펴보기는 앱과 다른 프로세스에서 돌아요.
 import { PermissionsAndroid, Platform } from 'react-native';
-import { Native, type InstallInfo, type MonitorState } from '../../modules/jinjja-native';
+import { Native, type EngineState, type InstallInfo, type MonitorState } from '../../modules/jinjja-native';
 import { rulesForNative } from '../core/scam';
 import { jsErrorsSince } from './errors';
 import { syncFromMonitor, syncHead } from './learn';
@@ -143,7 +143,7 @@ export function monitorState(): MonitorState {
 }
 
 // 앱이나 살펴보기가 문제로 끝난 기록(지난번에 확인한 뒤로). 사용자가 Claude에게 보내 고칠 수 있게 보여 줘요.
-export interface Problem { t: number; process: string; reason: string; desc: string }
+export interface Problem { t: number; process: string; reason: string; desc: string; trace?: string; rssKb?: number }
 const SEEN = 'problems-seen.json';
 
 export function newProblems(): Problem[] {
@@ -171,14 +171,36 @@ const REASONS: Record<string, string> = {
 
 export function problemText(list: Problem[], extra = ''): string {
   const i = installInfo();
-  const head = [`진짜일까 오류 보고 (${new Date().toISOString()})`, i ? `기기: ${i.device}, 안드로이드 SDK ${i.sdk}, 설치: ${i.installer || '알 수 없음'}` : ''];
-  const body = list.map(x => `- ${new Date(x.t).toLocaleString()} · ${x.process} · ${REASONS[x.reason] ?? x.reason}\n${String(x.desc || '').slice(0, 3000)}`);
+  const e = engineState();
+  const head = [
+    `진짜일까 오류 보고 (${new Date().toISOString()})`,
+    i ? `기기: ${i.device}, 안드로이드 SDK ${i.sdk}, 설치: ${i.installer || '알 수 없음'}` : '',
+    e ? `AI 엔진: 방식 ${e.cfg}, 멈춤 ${e.fails}번${e.broken ? ', 쉬는 중' : ''}${e.ocrOff ? ', 글자 읽기 끔' : ''}${e.last ? `\n마지막: ${e.last.slice(0, 400)}` : ''}` : '',
+  ];
+  const body = list.map(x => {
+    const mem = x.rssKb ? ` · 메모리 ${Math.round(x.rssKb / 1024)}MB` : '';
+    const trace = x.trace ? `\n${String(x.trace).slice(0, 2500)}` : '';
+    return `- ${new Date(x.t).toLocaleString()} · ${x.process} · ${REASONS[x.reason] ?? x.reason}${mem}\n${String(x.desc || '').slice(0, 3000)}${trace}`;
+  });
   return [...head, extra, ...body].filter(Boolean).join('\n');
 }
 
+export function isEngineProblem(x: Problem): boolean {
+  return x.process.endsWith(':engine') || x.process === 'engine';
+}
+
 export function problemLabel(x: Problem): string {
-  const where = x.process.endsWith(':watch') || x.process === 'watch' ? '항상 살펴보기' : '앱';
+  const where = isEngineProblem(x) ? 'AI 엔진' : x.process.endsWith(':watch') || x.process === 'watch' ? '항상 살펴보기' : '앱';
   return `${where} · ${REASONS[x.reason] ?? '꺼짐'}`;
+}
+
+// AI 엔진: 휴대폰 사정으로 멈추면 다른 방식으로 다시 켜져요. 여러 번 멈추면 쉬어요(그래도 앱은 꺼지지 않아요).
+export function engineState(): EngineState | null {
+  try { return Native?.engineState ? Native.engineState() : null; } catch { return null; }
+}
+
+export async function resetEngine(): Promise<void> {
+  try { await Native?.resetEngine?.(); } catch { /* 다음에 다시 해요 */ }
 }
 
 export interface Alert {

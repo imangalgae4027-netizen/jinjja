@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from jinjja_learn import backbones, cli, contrib, pack, train  # noqa: E402
+from jinjja_learn import backbones, check, cli, contrib, pack, train  # noqa: E402
 from jinjja_learn.prep import js_round, prep, square_in, test_pattern  # noqa: E402
 from tiny_backbone import build, synth_images  # noqa: E402
 
@@ -193,6 +193,16 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(man["head"]["url"], "https://github.com/me/jinjja/releases/download/model-2026.12.22.0000/head.json")
         self.assertTrue(man["backbone"]["url"].startswith("https://github.com/me/jinjja/releases/download/backbone-tiny-"))
         self.assertEqual(man["head"]["sha256"], backbones.sha256(t / "dist1" / "head.json"))
+        # 휴대폰 자체 점검 자료: 무늬 1의 요약값(길이 1)이 백본 사양과 함께 들어가요.
+        chk = man["backbone"]["check"]
+        self.assertTrue(check.valid(chk, 64))
+        self.assertAlmostEqual(float(np.linalg.norm(chk["embed"])), 1.0, places=4)
+        import onnxruntime as ort
+        s = ort.InferenceSession(self.spec["path"], providers=["CPUExecutionProvider"])
+        x = check.normalize(check.pattern(self.spec["size"]), self.spec["mean"], self.spec["std"])[None]
+        ref = s.run(None, {self.spec["input"]: x})[0][0]
+        ref = ref / np.linalg.norm(ref)
+        self.assertGreater(float(np.dot(ref, chk["embed"])), 0.9999)
 
         # 같은 모델을 다시 내려고 하면: 새 자료가 없으면 안 내보내고, 기여 자료가 쌓이면 내보내요.
         cli.main(["publish", "--selected", str(t / "sel.json"), "--repo", "me/jinjja", "--out", str(t / "dist2"), "--current", str(t / "dist1"), "--embeds", str(t / "emb.npz"), "--new-items", "0"])
@@ -203,6 +213,33 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(d3["backbone_changed"])
         man3 = json.loads((t / "dist3" / "manifest.json").read_text())
         self.assertEqual(man3["backbone"]["url"], man["backbone"]["url"])  # 백본이 같으면 예전 주소를 그대로
+        self.assertEqual(man3["backbone"]["check"], chk)  # 백본이 같으면 점검 자료도 그대로
+
+        # 점검 자료가 없는 예전 안내서: 백본 파일을 주면 점검 자료를 더해서, 점수가 그대로여도 내보내요.
+        old = t / "old"
+        old.mkdir()
+        m0 = json.loads((t / "dist1" / "manifest.json").read_text())
+        del m0["backbone"]["check"]
+        (old / "manifest.json").write_text(json.dumps(m0))
+        shutil.copy(t / "dist1" / "head.json", old / "head.json")
+        sel_nopath = json.loads((t / "sel.json").read_text())
+        rep_sel = json.loads((Path(sel_nopath["dir"]) / "report.json").read_text())
+        rep_sel["backbone"]["path"] = str(t / "nowhere.onnx")  # 매주 학습처럼 백본 파일이 없을 때
+        alt = t / "heads_alt" / "tiny"
+        shutil.copytree(Path(sel_nopath["dir"]), alt)
+        (alt / "report.json").write_text(json.dumps(rep_sel))
+        (t / "sel_alt.json").write_text(json.dumps({"dir": str(alt)}))
+        cli.main(["publish", "--selected", str(t / "sel_alt.json"), "--repo", "me/jinjja", "--out", str(t / "dist4"), "--current", str(old), "--embeds", str(t / "emb.npz"), "--new-items", "0"])
+        self.assertFalse(json.loads((t / "dist4" / "decision.json").read_text())["publish"])  # 백본 파일이 없으면 만들 수 없어요
+        bad = t / "broken.onnx"
+        bad.write_bytes(b"not a model")
+        cli.main(["publish", "--selected", str(t / "sel_alt.json"), "--repo", "me/jinjja", "--out", str(t / "dist5"), "--current", str(old), "--embeds", str(t / "emb.npz"), "--new-items", "0", "--backbone-onnx", str(bad)])
+        self.assertFalse(json.loads((t / "dist5" / "decision.json").read_text())["publish"])  # 확인값이 다른 파일은 안 써요
+        cli.main(["publish", "--selected", str(t / "sel_alt.json"), "--repo", "me/jinjja", "--out", str(t / "dist6"), "--current", str(old), "--embeds", str(t / "emb.npz"), "--new-items", "0", "--backbone-onnx", self.spec["path"]])
+        d6 = json.loads((t / "dist6" / "decision.json").read_text())
+        self.assertTrue(d6["publish"], d6["reason"])
+        self.assertIn("점검", d6["reason"])
+        self.assertEqual(json.loads((t / "dist6" / "manifest.json").read_text())["backbone"]["check"]["embed"], chk["embed"])
 
         # 매달 새로 학습할 때: 배포된 백본으로 사양을 다시 만들고, 자료를 한 번 받아 백본 두 개로 동시에 요약해요.
         cli.main(["spec", "--manifest", str(t / "dist1" / "manifest.json"), "--onnx", self.spec["path"], "--out", str(t / "re" / "tiny.json")])
@@ -238,6 +275,19 @@ class EndToEnd(unittest.TestCase):
             p = float(train.sigmoid(np.array([(w32 @ e32 + h["b"]) / h["T"]]))[0])
             cases.append({"e": [float(v) for v in e], "p": p})
         (GOLD / "head_cases.json").write_text(json.dumps(cases))
+
+
+class CheckPattern(unittest.TestCase):
+    def test_same_as_app(self):
+        p = check.pattern(4)  # Detector.testPattern(4)과 같아야 해요
+        self.assertEqual(p.shape, (3, 4, 4))
+        self.assertEqual(int(p[0, 0, 0]), 0)
+        self.assertEqual(int(p[0, 0, 1]), 7)
+        self.assertEqual(int(p[0, 1, 0]), 13)
+        self.assertEqual(int(p[1, 0, 0]), 29)
+        self.assertEqual(int(check.pattern(64)[2, 63, 63]), (63 * 7 + 63 * 13 + 2 * 29) % 256)
+        x = check.normalize(np.full((3, 2, 2), 255, np.uint8), [0.5] * 3, [0.5] * 3)
+        self.assertTrue(np.allclose(x, 1.0))
 
 
 class ThresholdTest(unittest.TestCase):

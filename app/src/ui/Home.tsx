@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import type { MonitorState } from '../../modules/jinjja-native';
 import { mb } from '../core/manifest';
 import type { ModelState } from '../ai/models';
-import { problemLabel, type Problem } from '../ai/monitor';
+import { isEngineProblem, problemLabel, type Problem } from '../ai/monitor';
 import { shadow, type Palette } from './theme';
 
 export type Phase = 'off' | 'starting' | 'stopping' | 'on' | 'stuck';
@@ -169,6 +169,9 @@ export function ProblemCard({ p, list, onSend, onClose }: { p: Palette; list: Pr
       {list.slice(0, 3).map(x => (
         <Text key={`${x.t}${x.process}`} style={[s.note, { color: p.ink }]}>• {new Date(x.t).toLocaleString()} · {problemLabel(x)}</Text>
       ))}
+      {list.some(isEngineProblem) ? (
+        <Text style={[s.note, { color: p.ink }]}>AI 엔진은 앱과 따로 돌아서, 엔진이 멈춰도 앱과 항상 살펴보기는 꺼지지 않아요. 엔진은 다른 방식으로 스스로 다시 켜졌어요.</Text>
+      ) : null}
       <Text style={[s.note, { color: p.sub }]}>'원인 보내기'를 누르면 오류 내용이 담긴 글이 만들어져요. Claude에게 붙여 주시면 바로 고칠 수 있어요. 사진이나 화면은 들어가지 않아요.</Text>
       <View style={s.row2}>
         <Pressable onPress={onSend} style={({ pressed }) => [s.smallBtn, s.flex, { backgroundColor: p.acc }, pressed && s.pressed]} accessibilityRole="button">
@@ -176,6 +179,25 @@ export function ProblemCard({ p, list, onSend, onClose }: { p: Palette; list: Pr
         </Pressable>
         <Pressable onPress={onClose} style={({ pressed }) => [s.smallBtn, s.flex, { backgroundColor: p.card, borderColor: p.rule, borderWidth: 1.5 }, pressed && s.pressed]} accessibilityRole="button">
           <Text style={[s.smallBtnText, { color: p.ink }]}>닫기</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+// AI 엔진이 이 휴대폰에서 여러 번 멈춰 쉬고 있을 때. 원인을 보내거나 다시 해 볼 수 있어요.
+export function EngineCard({ p, onRetry, onSend, busy }: { p: Palette; onRetry: () => void; onSend: () => void; busy: boolean }) {
+  return (
+    <View style={[s.problem, { backgroundColor: p.amberbg }]}>
+      <Text style={[s.helpTitle, { color: p.ink }]}>AI 엔진이 쉬고 있어요</Text>
+      <Text style={[s.note, { color: p.ink }]}>이 휴대폰에서 AI 엔진이 여러 번 멈춰서 잠시 쉬게 했어요. 그동안에도 사진 속 'AI 표시'와 파일 기록은 계속 살펴봐요.</Text>
+      <Text style={[s.note, { color: p.sub }]}>'원인 보내기'로 Claude에게 보내 주시면 고칠게요. 새 AI 모델이 오면 저절로 다시 해 봐요.</Text>
+      <View style={s.row2}>
+        <Pressable onPress={onSend} style={({ pressed }) => [s.smallBtn, s.flex, { backgroundColor: p.acc }, pressed && s.pressed]} accessibilityRole="button">
+          <Text style={[s.smallBtnText, { color: p.on }]}>원인 보내기</Text>
+        </Pressable>
+        <Pressable onPress={onRetry} disabled={busy} style={({ pressed }) => [s.smallBtn, s.flex, { backgroundColor: p.card, borderColor: p.rule, borderWidth: 1.5 }, (pressed || busy) && s.pressed]} accessibilityRole="button">
+          <Text style={[s.smallBtnText, { color: p.ink }]}>{busy ? '다시 켜는 중' : '다시 해 보기'}</Text>
         </Pressable>
       </View>
     </View>

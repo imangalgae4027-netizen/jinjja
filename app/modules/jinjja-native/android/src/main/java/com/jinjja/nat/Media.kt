@@ -103,13 +103,25 @@ object Decode {
   }
 }
 
-// 화면 글자 읽기: 구글 ML Kit 한국어(영어도 함께 읽어요). 휴대폰 안에서만 돌아요.
+// 화면 글자 읽기: 구글 ML Kit 한국어(영어도 함께 읽어요). 휴대폰 안에서만 돌아요. AI 엔진 프로세스(:engine)에서 써요.
 object TextReader {
   private val client by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
 
+  // 너무 큰 사진은 줄여서 읽어요(큰 사진은 느리고 메모리를 많이 써요). 글자를 읽기에는 1600픽셀이면 충분해요.
+  private fun shrink(src: Bitmap, maxSide: Int): Bitmap {
+    val w = src.getWidth()
+    val h = src.getHeight()
+    val big = max(w, h)
+    if (big <= maxSide) return src
+    val f = maxSide.toDouble() / big
+    return Bitmap.createScaledBitmap(src, max(1, (w * f).toInt()), max(1, (h * f).toInt()), true)
+  }
+
   // 메인 스레드에서 부르면 안 돼요(기다리는 함수라서).
-  fun lines(bmp: Bitmap): List<String> {
-    val text = Tasks.await(client.process(InputImage.fromBitmap(bmp, 0)), 10, TimeUnit.SECONDS)
+  // 넘긴 사진은 이 함수가 끝난 뒤에도 지우지(recycle) 마세요. 시간이 넘어 먼저 돌아와도 ML Kit는 그 사진을 계속 읽고 있을 수 있어요.
+  fun lines(src: Bitmap, maxSide: Int = 1600, timeoutSec: Long = 20L): List<String> {
+    val bmp = shrink(src, maxSide)
+    val text = Tasks.await(client.process(InputImage.fromBitmap(bmp, 0)), timeoutSec, TimeUnit.SECONDS)
     val out = ArrayList<String>()
     for (block in text.textBlocks) for (line in block.lines) out.add(line.text)
     return out

@@ -21,7 +21,16 @@ class Spec(val input: String, val output: String, val size: Int, val mean: Float
 
 // 판정 머리(head.json): 앱의 src/core/head.ts toNative() 형식
 // thrLow 아래: 'AI 흔적 적어요', thrLow~thrSus: '판단이 어려워요', thrSus~thrAi: 'AI 의심', thrAi 이상: 'AI 같아요'
-class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, val t: Double, val thrLow: Double, val thrSus: Double, val thrAi: Double) {
+class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, val t: Double, val thrLow: Double, val thrSus: Double, val thrAi: Double,
+           // 영상용 기준값(한 영상의 장면 여러 개를 모아 판단할 때). 예전 모델에는 없어서 보통 기준값과 같아요.
+           val thrLowV: Double = thrLow, val thrSusV: Double = thrSus, val thrAiV: Double = thrAi) {
+  // 장면을 여러 개 모았으면(video) 영상용 기준값을 써요.
+  fun low(video: Boolean) = if (video) thrLowV else thrLow
+  fun sus(video: Boolean) = if (video) thrSusV else thrSus
+  fun ai(video: Boolean) = if (video) thrAiV else thrAi
+
+  fun score(p: Double, video: Boolean): Int = scoreWith(p, sus(video))
+
   fun prob(e: FloatArray): Double {
     var z = b
     for (i in 0 until dim) z += w[i].toDouble() * e[i].toDouble()
@@ -30,9 +39,11 @@ class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, 
   }
 
   // 화면 점수(0~100): sus 기준이 60점 (앱의 displayScore와 같아요)
-  fun score(p: Double): Int {
+  fun score(p: Double): Int = scoreWith(p, thrSus)
+
+  private fun scoreWith(p: Double, sus: Double): Int {
     val x = min(1.0, max(0.0, p))
-    val v = if (x < thrSus) 60.0 * x / thrSus else 60.0 + 40.0 * (x - thrSus) / (1.0 - thrSus)
+    val v = if (x < sus) 60.0 * x / sus else 60.0 + 40.0 * (x - sus) / (1.0 - sus)
     return Math.round(min(100.0, max(0.0, v))).toInt()
   }
 
@@ -50,7 +61,14 @@ class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, 
       // 예전 판정 머리에는 thrLow가 없어요. 그때는 확률 0.5(반반)와 sus 중 낮은 쪽을 써요.
       val low0 = j.optDouble("thrLow", Double.NaN)
       val low = if (!low0.isNaN() && low0 > 0 && low0 < sus) low0 else min(0.5, sus * 0.8)
-      return Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai)
+      // 영상용 기준값(있을 때만). 이상하면 보통 기준값을 써요.
+      val vs = j.optDouble("thrSusV", Double.NaN)
+      val va = j.optDouble("thrAiV", Double.NaN)
+      val video = !vs.isNaN() && !va.isNaN() && vs > 0 && vs < va && va < 1
+      val vl0 = j.optDouble("thrLowV", Double.NaN)
+      val vl = if (video && !vl0.isNaN() && vl0 > 0 && vl0 < vs) vl0 else if (video) min(low, vs * 0.8) else low
+      return if (video) Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai, vl, vs, va)
+      else Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai)
     }
   }
 }

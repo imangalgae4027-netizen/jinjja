@@ -512,7 +512,7 @@ class ScreenWatchService : AccessibilityService() {
       val ms = shownAt - sceneAt
       sceneMs = if (sceneMs == 0L) ms else (sceneMs * 3 + ms) / 4
     }
-    showScene(pScene, head, now)
+    showScene(pScene, n, head, now)
     var labels = emptyList<String>()
     var flags = emptyList<String>()
     // 화면 글자 읽기(플랫폼 'AI 정보' 표시, 생성기 워터마크, 돈 얘기)는 새 영상의 첫 장면에서, 너무 자주는 하지 않아요.
@@ -534,7 +534,7 @@ class ScreenWatchService : AccessibilityService() {
       if (labels.isNotEmpty()) {
         labelUntil = now + 120_000L // 같은 영상이 이어지는 동안(새 영상이 뜨면 지워요)
         labelText = if (marks.isNotEmpty()) "AI 워터마크 · ${marks[0]}" else "AI 표시 있어요"
-        showScene(pScene, head, now)
+        showScene(pScene, n, head, now)
       }
     }
     if (labels.isNotEmpty()) {
@@ -549,12 +549,14 @@ class ScreenWatchService : AccessibilityService() {
     return pace()
   }
 
-  private fun showScene(pScene: Double, head: Head, now: Long) {
+  // n: 이 영상에서 모은 장면 수. 2개 이상이면 영상용 기준값으로 판단해요(장면 하나는 사진처럼).
+  private fun showScene(pScene: Double, n: Int, head: Head, now: Long) {
+    val v = n >= 2
     when {
       labelText.isNotEmpty() && now < labelUntil -> show(Badge.AI, labelText)
-      pScene >= head.thrAi -> show(Badge.AI, "AI 같아요 · ${head.score(pScene)}점")
-      pScene >= head.thrSus -> show(Badge.SUS, "AI 의심 · ${head.score(pScene)}점")
-      pScene >= head.thrLow -> show(Badge.UNSURE, "판단이 어려워요")
+      pScene >= head.ai(v) -> show(Badge.AI, "AI 같아요 · ${head.score(pScene, v)}점")
+      pScene >= head.sus(v) -> show(Badge.SUS, "AI 의심 · ${head.score(pScene, v)}점")
+      pScene >= head.low(v) -> show(Badge.UNSURE, "판단이 어려워요")
       else -> show(Badge.LOW, "AI 흔적 적어요")
     }
   }
@@ -608,13 +610,14 @@ class ScreenWatchService : AccessibilityService() {
     val danger = cfg.scamDanger(flags)
     // 알림: AI 표시·워터마크가 있거나, 한 영상의 장면 여러 개(consecutive개 이상)를 모은 점수가 'AI 같아요'일 때.
     // 돈 얘기(위험 문구)가 함께 나오면 'AI 의심'에서도 알려요. 같은 영상으로는 한 번만 알려요.
-    val strong = frames >= cfg.consecutive && p >= head.thrAi
-    val fire = labels.isNotEmpty() || strong || (p >= head.thrSus && danger)
+    val v = frames >= 2
+    val strong = frames >= cfg.consecutive && p >= head.ai(v)
+    val fire = labels.isNotEmpty() || strong || (p >= head.sus(v) && danger)
     if (!fire || alertedScene == sceneId || now - lastAlertAt < cfg.cooldownMs) return
     lastAlertAt = now
     alertedScene = sceneId
     val id = "a" + java.lang.Long.toString(now, 36)
-    val score = head.score(p)
+    val score = head.score(p, v)
     val name = cfg.names[app] ?: "보고 있는 앱"
     val title = if (labels.isNotEmpty()) "AI로 만들었다는 표시가 보여요" else "AI로 만든 영상일 수 있어요"
     val text = buildString {

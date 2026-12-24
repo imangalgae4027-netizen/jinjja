@@ -75,6 +75,16 @@ test('판정 머리: 읽기, 확률, 점수 맞추기, 네이티브 형식', () 
   const n = toNative(h);
   assert.equal(n.w.length, DIM);
   assert.equal(Math.fround(n.w[0]), h.w[0]);
+  assert.equal(n.thrAiV, undefined);
+  // 영상용 기준값: 맞으면 그대로 넘기고, 이상하면 버려요
+  const hv = parseHead({ ...json, thr: { sus: 0.6, ai: 0.85, low: 0.3, vsus: 0.5, vai: 0.7, vlow: 0.25 } });
+  assert.deepEqual(hv.thr, { sus: 0.6, ai: 0.85, low: 0.3, vsus: 0.5, vai: 0.7, vlow: 0.25 });
+  const nv = toNative(hv);
+  assert.equal(nv.thrSusV, 0.5);
+  assert.equal(nv.thrAiV, 0.7);
+  assert.equal(nv.thrLowV, 0.25);
+  const bad = parseHead({ ...json, thr: { sus: 0.6, ai: 0.85, vsus: 0.8, vai: 0.7 } });
+  assert.deepEqual(bad.thr, { sus: 0.6, ai: 0.85 });
 });
 
 test('스스로 배우기: 새 종류의 AI 장면을 배우고, 기준 예시는 계속 맞혀요', () => {

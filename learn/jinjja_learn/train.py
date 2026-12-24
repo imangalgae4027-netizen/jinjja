@@ -221,8 +221,38 @@ def pick_anchors(X: np.ndarray, y: np.ndarray, groups: list[str], per_class: int
     return np.asarray(sorted(chosen), dtype=np.int64)
 
 
-def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100):
-    """X: (N, D) 길이 1 요약값, y: 0/1, split: 'train'/'val'/'test', w: 자료별 무게(기여 자료는 낮게)"""
+def video_thresholds(p_va: np.ndarray, y_va: np.ndarray, groups_va: list[str], keys_va: list[str]) -> dict:
+    """영상용 기준값: 확인 자료의 영상 장면을 영상 하나로 모아(로짓 평균, 앱의 항상 살펴보기와 같은 방법) 정해요.
+
+    장면을 모으면 진짜 영상의 점수가 덜 흔들려서, 같은 오경보율(2%)에서 더 낮은 기준으로도 돼요. 그만큼 AI를 더 잡아요.
+    영상 자료가 적으면(영상 40개 미만) 빈 dict예요. 돌려주는 이름: vsus, vai, vlow
+    """
+    vid = np.asarray([g.startswith("v:") for g in groups_va])
+    if vid.sum() < 40:
+        return {}
+    yc, pc = _clip_scores(p_va[vid], y_va[vid], [keys_va[i] for i in np.flatnonzero(vid)])
+    if len(yc) < 40 or len(set(yc)) < 2:
+        return {}
+    t = thresholds(pc, yc)
+    out = {"vsus": t["sus"], "vai": t["ai"]}
+    if "low" in t:
+        out["vlow"] = t["low"]
+    return out
+
+
+def video_thr(thr: dict) -> dict:
+    """영상용 기준값이 있으면 그것으로 {sus, ai, low}를 만들어요(없으면 보통 기준값)."""
+    if "vsus" in thr and "vai" in thr:
+        out = {"sus": thr["vsus"], "ai": thr["vai"]}
+        if "vlow" in thr:
+            out["low"] = thr["vlow"]
+        return out
+    return thr
+
+
+def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100, keys=None):
+    """X: (N, D) 길이 1 요약값, y: 0/1, split: 'train'/'val'/'test', w: 자료별 무게(기여 자료는 낮게)
+    keys: 자료 이름(영상 장면은 '영상키#번호'). 있으면 영상용 기준값(vsus·vai·vlow)도 정해요."""
     X = np.asarray(X, np.float64)
     y = np.asarray(y, np.float64)
     split = np.asarray(split)
@@ -246,6 +276,10 @@ def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), ancho
     T = fit_temperature(z_va, y[va], c_va)
     p_va = sigmoid(z_va / T)
     thr = thresholds(p_va, y[va])
+    if keys is not None:
+        kv = [str(k) for k, m in zip(keys, va) if m]
+        gv = [g for g, m in zip(groups, va) if m]
+        thr.update(video_thresholds(p_va, y[va], gv, kv))
     # 시험 자료로 점수
     p_te = sigmoid((X[te] @ theta[:-1] + theta[-1]) / T)
     m = metrics(y[te], p_te, thr)
@@ -293,16 +327,17 @@ def breakdown(X, y, split, groups, keys, theta_w, b: float, T: float, thr: dict)
         out["video_frame"] = metrics(yt[is_vid], p[is_vid], thr)
         yc, pc = _clip_scores(p[is_vid], yt[is_vid], list(kt[is_vid]))
         if len(yc) >= 20 and len(set(yc)) == 2:
-            out["video"] = metrics(yc, pc, thr)
+            out["video"] = metrics(yc, pc, video_thr(thr))  # 앱의 항상 살펴보기처럼: 장면 모아서, 영상용 기준값
     if is_hold.any():
         hold = {}
         for name in sorted(set(gt[is_hold])):
             m = gt == name
             yc, pc = _clip_scores(p[m], yt[m], list(kt[m]))
             lab = int(round(float(yc.mean()))) if len(yc) else 0
+            tv = video_thr(thr)
             hold[name.split(":", 1)[1]] = {"label": "ai" if lab else "real", "clips": int(len(yc)),
-                                           "over_ai": round(float((pc >= thr["ai"]).mean()), 4) if len(pc) else None,
-                                           "over_sus": round(float((pc >= thr["sus"]).mean()), 4) if len(pc) else None}
+                                           "over_ai": round(float((pc >= tv["ai"]).mean()), 4) if len(pc) else None,
+                                           "over_sus": round(float((pc >= tv["sus"]).mean()), 4) if len(pc) else None}
         out["holdout"] = hold
     return out
 

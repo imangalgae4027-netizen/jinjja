@@ -536,3 +536,25 @@ class Accel(unittest.TestCase):
             self.assertGreaterEqual(float(np.min(np.sum(a * b, axis=1))), 0.98)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class VideoThresholds(unittest.TestCase):
+    def test_clip_thresholds_are_found_and_used(self):
+        rng = np.random.default_rng(3)
+        n_clip = 300
+        p, y, g, k = [], [], [], []
+        for c in range(n_clip):
+            lab = c % 2
+            mu = 0.8 if lab else -0.8
+            for f in range(3):  # 장면마다 흔들리지만 영상 평균은 또렷해요
+                z = mu + rng.normal(0, 1.2)
+                p.append(1 / (1 + np.exp(-z))); y.append(lab); g.append("v:gen" if lab else "v:cam"); k.append(f"v:{c}#{f}")
+        p, y = np.asarray(p), np.asarray(y, float)
+        t = train.video_thresholds(p, y, g, k)
+        self.assertIn("vai", t)
+        self.assertIn("vsus", t)
+        frame = train.thresholds(p, y)
+        self.assertLessEqual(t["vai"], frame["ai"] + 1e-9)  # 장면을 모으면 더 낮은 기준으로도 오경보가 같아요
+        self.assertEqual(train.video_thr({"sus": 0.6, "ai": 0.9, **t})["ai"], t["vai"])
+        self.assertEqual(train.video_thr({"sus": 0.6, "ai": 0.9})["ai"], 0.9)
+        self.assertEqual(train.video_thresholds(p[:30], y[:30], g[:30], k[:30]), {})

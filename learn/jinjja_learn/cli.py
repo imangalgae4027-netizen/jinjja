@@ -164,13 +164,13 @@ def cmd_train(a):
         split = np.concatenate([split, np.asarray(["train"] * len(yc))])  # 기여 자료는 학습에만, 시험에는 절대 안 써요
         group = group + ["contrib"] * len(yc)
         w = np.concatenate([w, wc * CONTRIB_SCALE])
-    res = train.train_head(X, y, split, group, w)
+    keys = [str(k) for k in z["key"]] + ["contrib"] * len(yc)
+    res = train.train_head(X, y, split, group, w, keys=keys)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     version = a.version or pack.version_now()
     hj = pack.head_json(res, X, y, version, spec["id"])
     (out / "head.json").write_text(json.dumps(hj, separators=(",", ":")))
-    keys = [str(k) for k in z["key"]] + ["contrib"] * len(yc)
     parts = train.breakdown(X, y, split, group, keys, res["w"], res["b"], res["T"], res["thr"])
     report = {"backbone": spec, "metrics": res["metrics"], "thr": res["thr"], "T": res["T"], "lam": res["lam"],
               "groups": res["groups"], "parts": parts, "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
@@ -249,6 +249,12 @@ def cmd_publish(a):
         upgrade = "AI 계산이 빨라졌어요(가중치는 그대로, 계산을 정수로)."
     if chk and old_backbone is not None and not check.valid(old_check, old_backbone.get("dim", 0)):
         upgrade = " ".join(x for x in (upgrade, "휴대폰이 AI 계산을 스스로 점검할 자료를 더했어요.") if x)
+    if cur and (cur / "head.json").exists() and "vai" in report.get("thr", {}):
+        try:
+            if "vai" not in json.loads((cur / "head.json").read_text()).get("thr", {}):
+                upgrade = " ".join(x for x in (upgrade, "영상용 기준값을 더했어요(장면을 모아 판단할 때 AI를 더 잡아요).") if x)
+        except Exception:
+            pass
     if cur and (cur / "head.json").exists() and "low" in report.get("thr", {}):
         try:
             if "low" not in json.loads((cur / "head.json").read_text()).get("thr", {}):

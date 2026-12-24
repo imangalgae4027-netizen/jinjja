@@ -7,3 +7,4 @@ datasets>=3.0
 av>=12            # 영상 장면 꺼내기(학습용 영상 데이터셋)
 pyarrow>=15       # 영상 데이터셋 조각(Parquet) 읽기
 huggingface_hub>=0.24
+onnx-ir>=0.1      # onnxruntime 8비트 줄이기 도구가 써요(시험과 빠른 계산 확인)

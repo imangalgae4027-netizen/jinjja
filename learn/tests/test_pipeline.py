@@ -487,3 +487,18 @@ class VideoReader(unittest.TestCase):
         self.assertLess(out["video"]["n_test"], out["video_frame"]["n_test"])  # 영상은 장면을 모아서 하나
         self.assertEqual(set(out["holdout"]), {"v:new"})
         self.assertEqual(out["holdout"]["v:new"]["label"], "ai")
+
+
+class GateParts(unittest.TestCase):
+    def test_photo_must_not_drop_when_video_improves(self):
+        old = {"auc": 0.90, "fpr_ai": 0.01, "tpr_ai": 0.5}
+        new = {"auc": 0.93, "fpr_ai": 0.01, "tpr_ai": 0.6}
+        ok, why = train.gate(old, new, 0, old_parts={"photo": {"auc": 0.95}, "video": {"auc": 0.80}},
+                             new_parts={"photo": {"auc": 0.93}, "video": {"auc": 0.92}})
+        self.assertFalse(ok)
+        self.assertIn("사진", why)
+        ok, _ = train.gate(old, new, 0, old_parts={"photo": {"auc": 0.95}, "video": {"auc": 0.80}},
+                           new_parts={"photo": {"auc": 0.945}, "video": {"auc": 0.92}})
+        self.assertTrue(ok)
+        ok, _ = train.gate(old, new, 0)  # 나눈 점수가 없으면 예전처럼
+        self.assertTrue(ok)

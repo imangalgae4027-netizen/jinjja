@@ -184,7 +184,7 @@ def cmd_publish(a):
     report = json.loads((sel / "report.json").read_text())
     spec = report["backbone"]
     new_m = report["metrics"]
-    old_m, old_backbone = None, None
+    old_m, old_backbone, old_parts = None, None, None
     cur = Path(a.current) if a.current else None
     if cur and (cur / "manifest.json").exists() and (cur / "head.json").exists():
         old_manifest = json.loads((cur / "manifest.json").read_text())
@@ -194,6 +194,9 @@ def cmd_publish(a):
             z = np.load(a.embeds, allow_pickle=False)
             te = z["split"].astype(str) == "test"
             old_m = train.evaluate_head(old_head, z["X"][te], z["y"][te])
+            # 같은 시험 자료를 사진·영상으로 나눠서도 지금 모델과 비교해요
+            old_parts = train.breakdown(z["X"], z["y"].astype(np.float64), z["split"].astype(str), [str(g) for g in z["group"]],
+                                        [str(k) for k in z["key"]], old_head["w"], old_head["b"], old_head["T"], old_head["thr"])
         else:
             old_m = old_head["metrics"] or None
     state_new = int(a.new_items)
@@ -222,12 +225,13 @@ def cmd_publish(a):
                 upgrade = " ".join(x for x in ("'판단이 어려워요' 구간을 더했어요(답한 것 중 90% 이상 맞게).", upgrade) if x)
         except Exception:
             pass
-    ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller, upgrade=upgrade)
+    ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller, upgrade=upgrade,
+                            old_parts=old_parts, new_parts=report.get("parts"))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     backbone_changed = not old_backbone or old_backbone["sha256"] != spec["sha256"]
     decision = {"publish": ok, "reason": reason, "version": report["version"], "backbone_changed": backbone_changed,
-                "old": old_m, "new": new_m, "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{report['version']}"}
+                "old": old_m, "new": new_m, "old_parts": old_parts, "new_parts": report.get("parts"), "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{report['version']}"}
     if ok:
         head_bytes = (sel / "head.json").read_bytes()
         (out / "head.json").write_bytes(head_bytes)
@@ -235,7 +239,8 @@ def cmd_publish(a):
         backbone_url = old_backbone["url"] if not backbone_changed else pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
         head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
         man = pack.manifest(report["version"], spec, backbone_url, head_url, backbones.sha256(sel / "head.json"), len(head_bytes),
-                            notes=f"AUC {new_m['auc']}, 답한 것 정확도 {new_m.get('decisive_acc')}, 답한 비율 {new_m.get('coverage')}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}",
+                            notes=f"AUC {new_m['auc']}, 답한 것 정확도 {new_m.get('decisive_acc')}, 답한 비율 {new_m.get('coverage')}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}"
+                            + (f" · 영상 AUC {report['parts']['video']['auc']}, 영상 잡아냄 {report['parts']['video']['tpr_ai']}" if report.get("parts", {}).get("video") else ""),
                             check=chk)
         (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
         decision["backbone_path"] = spec["path"] if backbone_changed else None

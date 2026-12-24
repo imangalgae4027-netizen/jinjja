@@ -312,14 +312,21 @@ def evaluate_head(head: dict, X, y) -> dict:
     return metrics(np.asarray(y, np.float64), p, head["thr"])
 
 
-def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller: str = "", upgrade: str = "") -> tuple[bool, str]:
+def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller: str = "", upgrade: str = "",
+         old_parts: dict | None = None, new_parts: dict | None = None) -> tuple[bool, str]:
     """새 모델을 내보낼지 정해요. 믿을 수 있는 시험 자료에서 나빠지면 절대 내보내지 않아요.
 
     smaller: 백본이 크게 줄었으면 그 설명(예: "350MB → 98MB"). 점수가 그대로여도 내보내요.
     upgrade: 판정 방식이 좋아졌으면 그 설명(예: '판단이 어려워요' 구간 추가). 점수가 그대로여도 내보내요.
+    old_parts/new_parts: 같은 시험 자료를 사진·영상으로 나눈 점수(breakdown). 영상이 좋아져도
+    사진이 눈에 띄게 나빠지면(AUC 0.01 넘게) 내보내지 않아요.
     """
     if old is None:
         return True, "첫 모델이에요."
+    for name, label in (("photo", "사진"), ("video", "영상")):
+        o, n = (old_parts or {}).get(name), (new_parts or {}).get(name)
+        if o and n and n["auc"] < o["auc"] - 0.01:
+            return False, f"{label} 시험 점수(AUC)가 떨어졌어요: {o['auc']} → {n['auc']}"
     if new["auc"] < old["auc"] - 0.002:
         return False, f"시험 점수(AUC)가 떨어졌어요: {old['auc']} → {new['auc']}"
     if new["fpr_ai"] > max(0.03, old["fpr_ai"] + 0.005):

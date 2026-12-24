@@ -502,3 +502,37 @@ class GateParts(unittest.TestCase):
         self.assertTrue(ok)
         ok, _ = train.gate(old, new, 0)  # 나눈 점수가 없으면 예전처럼
         self.assertTrue(ok)
+
+
+class Accel(unittest.TestCase):
+    """빠른 계산(가중치 8비트 그대로, 계산만 정수): 결과가 원래와 거의 같고, 사양에 원래 백본을 적어 둬요."""
+
+    def test_accel_spec(self):
+        import types
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            spec = build(tmp / "tiny.fp32.onnx")
+            probes = backbones.probe_images(spec["size"], MEAN, STD)
+            q = tmp / "tiny.int8w.onnx"
+            backbones._q_weights8(tmp / "tiny.fp32.onnx", q)
+            s8 = {**spec, "name": "tiny", "path": str(q), "file": q.name, "sha256": backbones.sha256(q), "bytes": q.stat().st_size,
+                  "id": f"tiny@{backbones.sha256(q)[:8]}", "check": {"x": 1}}
+            (tmp / "s8.json").write_text(json.dumps(s8))
+            cli.cmd_accel(types.SimpleNamespace(spec=str(tmp / "s8.json"), out=str(tmp / "s4.json"), dir=str(tmp), min_cos=0.98, mean_cos=0.995))
+            s4 = json.loads((tmp / "s4.json").read_text())
+            import onnx
+            nodes = [n for n in onnx.load(s8["path"]).graph.node if n.op_type == "MatMulNBits"]
+            if not nodes:  # 시험용 백본에 줄일 계산층이 없으면 그대로예요
+                self.assertEqual(s4["id"], s8["id"])
+                return
+            self.assertEqual(s4["compatible_with"], s8["id"])
+            self.assertNotEqual(s4["sha256"], s8["sha256"])
+            self.assertNotIn("check", s4)
+            self.assertTrue(s4["file"].endswith(".acc4.onnx"))
+            acc = [a.i for n in onnx.load(s4["path"]).graph.node if n.op_type == "MatMulNBits" for a in n.attribute if a.name == "accuracy_level"]
+            self.assertTrue(acc and all(v == 4 for v in acc))
+            a, b = backbones._embed(s8["path"], probes), backbones._embed(s4["path"], probes)
+            self.assertGreaterEqual(float(np.min(np.sum(a * b, axis=1))), 0.98)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

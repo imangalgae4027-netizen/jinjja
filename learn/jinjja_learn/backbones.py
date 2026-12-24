@@ -171,6 +171,32 @@ def _q_dynamic(src, dst) -> None:
 SHRINK = (("int8w", _q_weights8), ("int8", _q_dynamic))
 
 
+def accelerate(src, dst) -> int:
+    """가중치(8비트)는 그대로 두고, 계산만 8비트 정수로 해요(MatMulNBits accuracy_level=4).
+
+    요즘 휴대폰 칩(ARMv8.2 이상, 점곱 명령이 있는 칩: 2019년 이후 대부분)에서 AI 계산이 2~3배 빨라져요.
+    정수 계산을 못 하는 예전 칩에서는 onnxruntime이 스스로 예전 방식(실수 계산)으로 돌려요(결과는 원래와 같아요).
+    파일 크기는 그대로예요. 바꾼 계산층 수를 돌려줘요(0이면 바꿀 게 없어요).
+    """
+    import onnx
+    from onnx import helper
+
+    m = onnx.load(str(src))
+    n = 0
+    for node in m.graph.node:
+        if node.op_type == "MatMulNBits":
+            level = next((a.i for a in node.attribute if a.name == "accuracy_level"), 0)
+            if level == 4:
+                continue  # 이미 정수 계산이에요
+            keep = [a for a in node.attribute if a.name != "accuracy_level"]
+            del node.attribute[:]
+            node.attribute.extend(keep + [helper.make_attribute("accuracy_level", 4)])
+            n += 1
+    if n:
+        onnx.save(m, str(dst))
+    return n
+
+
 def shrink(fp32, name: str, probes: np.ndarray, out_dir, min_cos: float = 0.98, mean_cos: float = 0.995, log=print):
     """모델을 줄여 보고, 실제 사진에서 원래 모델과 거의 같은 첫 번째 방법을 골라요. 없으면 원래 모델."""
     ref = _embed(fp32, probes)

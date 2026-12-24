@@ -24,6 +24,10 @@ on:
         description: '시험 삼아 조금만(사진 100장씩, 영상 폴더마다 4개) 돌리고 배포는 하지 않기'
         default: false
         type: boolean
+      accel:
+        description: '백본 계산을 정수로 바꿔 휴대폰에서 2~3배 빠르게(가중치는 그대로, 결과가 원래와 거의 같을 때만)'
+        default: true
+        type: boolean
   schedule:
     - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
 
@@ -44,6 +48,7 @@ jobs:
     env:
       MODE: ${{ inputs.mode || 'refresh' }}
       DRY: ${{ inputs.dry && '1' || '' }}
+      ACCEL: ${{ (inputs.accel || github.event_name == 'schedule') && '1' || '' }}
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
@@ -87,6 +92,10 @@ jobs:
             mkdir -p work/backbones
             curl -fsSL "$URL" -o work/backbones/current.onnx
             python -m jinjja_learn.cli spec --manifest current/manifest.json --onnx work/backbones/current.onnx --out work/backbones/current.json
+          fi
+          # 빠른 계산: 가중치는 그대로 두고 계산만 정수로(이미 바꾼 백본이면 그대로예요)
+          if [ "$ACCEL" = 1 ]; then
+            for spec in work/backbones/*.json; do python -m jinjja_learn.cli accel --spec "$spec" --out "$spec" --dir work/backbones; done
           fi
           ls -la work/backbones
       - name: 익명 기여 자료 받기 (refresh일 때, 이번 학습에만 써요)

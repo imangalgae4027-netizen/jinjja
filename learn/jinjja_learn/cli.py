@@ -93,6 +93,33 @@ def cmd_spec(a):
     print(f"[사양] {b['id']} → {a.out}")
 
 
+def cmd_accel(a):
+    """백본의 계산을 8비트 정수로 바꿔요(가중치는 그대로). 실제 사진에서 원래와 거의 같을 때만 바꾼 백본을 써요."""
+    spec = backbones.spec_from_file(a.spec)
+    src = Path(spec["path"])
+    dst = Path(a.dir) / (Path(spec.get("file") or src.name).stem.replace(".acc4", "") + ".acc4.onnx")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    n = backbones.accelerate(src, dst)
+    if n == 0:
+        print(f"[빠른 계산] {spec['id']}: 바꿀 계산층이 없어요(그대로 써요).")
+        Path(a.out).write_text(json.dumps(spec, ensure_ascii=False, indent=2))
+        return
+    probes = backbones.probe_images(spec["size"], spec["mean"], spec["std"])
+    cos = np.sum(backbones._embed(src, probes) * backbones._embed(dst, probes), axis=1)
+    if cos.min() < a.min_cos or cos.mean() < a.mean_cos:
+        print(f"[빠른 계산] {spec['id']}: 원래와 달라서 쓰지 않아요(닮은 정도 최소 {cos.min():.4f}, 평균 {cos.mean():.4f}).")
+        dst.unlink(missing_ok=True)
+        Path(a.out).write_text(json.dumps(spec, ensure_ascii=False, indent=2))
+        return
+    digest = backbones.sha256(dst)
+    info = {k: v for k, v in spec.items() if k not in ("check", "url")}
+    info.update({"id": f"{spec['name']}@{digest[:8]}", "path": str(dst), "file": dst.name, "sha256": digest,
+                 "bytes": dst.stat().st_size, "quant": str(spec.get("quant") or "int8w") + "+int8calc",
+                 "compatible_with": spec["id"], "accel_cos": round(float(cos.min()), 4)})
+    Path(a.out).write_text(json.dumps(info, ensure_ascii=False, indent=2))
+    print(f"[빠른 계산] {spec['id']} → {info['id']}: 계산층 {n}개를 정수 계산으로, 원래와 닮은 정도 최소 {cos.min():.4f}, 평균 {cos.mean():.4f}")
+
+
 def load_contrib(path: str | None, dim: int):
     if not path or not Path(path).exists():
         return np.zeros((0, dim), np.float32), np.zeros(0), np.zeros(0), []
@@ -190,7 +217,8 @@ def cmd_publish(a):
         old_manifest = json.loads((cur / "manifest.json").read_text())
         old_backbone = old_manifest["backbone"]
         old_head = pack.read_head(cur / "head.json")
-        if old_backbone["id"] == spec["id"] and a.embeds:
+        # 같은 백본이거나, 같은 가중치에 계산 방식만 바꾼 백본(compatible_with)이면 같은 시험 자료로 지금 모델과 비교해요.
+        if old_backbone["id"] in (spec["id"], spec.get("compatible_with")) and a.embeds:
             z = np.load(a.embeds, allow_pickle=False)
             te = z["split"].astype(str) == "test"
             old_m = train.evaluate_head(old_head, z["X"][te], z["y"][te])
@@ -217,8 +245,10 @@ def cmd_publish(a):
                 except Exception as e:  # 점검 자료가 없어도 모델은 그대로 쓸 수 있어요
                     print(f"[점검 자료] 만들지 못했어요: {type(e).__name__}: {str(e)[:200]}")
     upgrade = ""
+    if old_backbone is not None and spec.get("compatible_with") == old_backbone.get("id"):
+        upgrade = "AI 계산이 빨라졌어요(가중치는 그대로, 계산을 정수로)."
     if chk and old_backbone is not None and not check.valid(old_check, old_backbone.get("dim", 0)):
-        upgrade = "휴대폰이 AI 계산을 스스로 점검할 자료를 더했어요."
+        upgrade = " ".join(x for x in (upgrade, "휴대폰이 AI 계산을 스스로 점검할 자료를 더했어요.") if x)
     if cur and (cur / "head.json").exists() and "low" in report.get("thr", {}):
         try:
             if "low" not in json.loads((cur / "head.json").read_text()).get("thr", {}):
@@ -254,6 +284,7 @@ def main(argv=None):
     s = sub.add_parser("export"); s.add_argument("--names", default="clip-b32,clip-b16"); s.add_argument("--out", default="work/backbones"); s.add_argument("--no-quantize", action="store_true"); s.set_defaults(f=cmd_export)
     s = sub.add_parser("embed"); s.add_argument("--backbone", required=True); s.add_argument("--sources", default="datasets.json"); s.add_argument("--out", required=True); s.add_argument("--augment", type=float, default=0.5); s.add_argument("--seed", type=int, default=0); s.add_argument("--threads", type=int, default=0); s.set_defaults(f=cmd_embed)
     s = sub.add_parser("spec"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--out", required=True); s.set_defaults(f=cmd_spec)
+    s = sub.add_parser("accel"); s.add_argument("--spec", required=True); s.add_argument("--out", required=True); s.add_argument("--dir", default="work/backbones"); s.add_argument("--min-cos", type=float, default=0.98); s.add_argument("--mean-cos", type=float, default=0.995); s.set_defaults(f=cmd_accel)
     s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)
     s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
     s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)

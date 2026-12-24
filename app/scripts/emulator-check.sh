@@ -53,6 +53,11 @@ else
     adb push "$MODEL/$f" /data/local/tmp/$f >/dev/null
     sh_ "cp /data/local/tmp/$f $D/$f && chown $U:$U $D/$f && chmod 600 $D/$f"
   done
+  # root로 넣은 파일은 SELinux 표시가 앱 것과 달라서 앱이 못 열어요(안드로이드 7에서 확인). 앱 폴더와 같은 표시로 맞춰요.
+  sh_ "restorecon -R /data/data/$PKG/files" >/dev/null
+  CTX=$(sh_ "ls -Zd /data/data/$PKG/files" | grep -o 'u:object_r:[^ ]*' | head -1)
+  [ -n "$CTX" ] && sh_ "chcon -R $CTX $D" >/dev/null
+  log "넣은 파일 표시: $(sh_ "ls -Z $D/manifest.json" | grep -o 'u:object_r:[^ ]*') (앱 폴더: ${CTX:-?})"
   sh_ "ls -lZ $D" > "$OUT/files.txt"
   sh_ am start -W -n $PKG/.MainActivity >/dev/null
 fi

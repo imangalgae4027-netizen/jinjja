@@ -20,8 +20,23 @@ log "기기: 안드로이드 SDK $SDK · 페이지 크기 $(sh_ getconf PAGE_SIZ
 sh_ settings put system screen_off_timeout 1800000 >/dev/null; sh_ svc power stayon true >/dev/null
 sh_ input keyevent KEYCODE_WAKEUP >/dev/null; sh_ wm dismiss-keyguard >/dev/null; sh_ input keyevent 82 >/dev/null
 
-if ! timeout 300 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; then log "설치 실패: $(tail -1 "$OUT/install.txt")"; exit 1; fi
-log "설치 성공"
+# 시험용 가상 폰이라 adb 설치 검사(Play 프로텍트 확인 창)를 꺼요. 실제 휴대폰에서는 하지 않아요.
+sh_ settings put global verifier_verify_adb_installs 0 >/dev/null; sh_ settings put global package_verifier_enable 0 >/dev/null
+inst() { timeout 300 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; }
+t0=$SECONDS
+if ! inst; then
+  log "설치 1번째 실패($((SECONDS - t0))초): $(tail -3 "$OUT/install.txt" | tr '\n' ' ')"
+  timeout 30 adb kill-server >/dev/null 2>&1; timeout 30 adb start-server >/dev/null 2>&1; timeout 120 adb wait-for-device
+  timeout 60 adb root >/dev/null 2>&1; sleep 4; timeout 120 adb wait-for-device
+  t0=$SECONDS
+  if ! inst; then
+    log "설치 실패($((SECONDS - t0))초): $(tail -3 "$OUT/install.txt" | tr '\n' ' ')"
+    echo "---- 설치 기록"; tail -20 "$OUT/install.txt"
+    echo "---- 가상 폰 기록(PackageManager)"; timeout 30 adb logcat -d 2>/dev/null | grep -E "PackageManager|installd|dex2oat|PackageInstaller" | tail -40
+    exit 1
+  fi
+fi
+log "설치 성공($((SECONDS - t0))초)"
 adb logcat -c
 
 # 2) 처음 켜기: 와이파이로 보이면 앱이 스스로 AI 모델(약 90MB)을 받아요.
@@ -46,7 +61,14 @@ fi
 chk=""
 for i in $(seq 1 60); do sleep 4; chk=$(sh_ "cat $D/engine-check.json"); [ -n "$chk" ] && break; done
 echo "$chk" > "$OUT/engine-check.json"
-if echo "$chk" | grep -q '"ok":true'; then log "앱 AI 엔진 점검: 통과 $chk"; else log "앱 AI 엔진 점검: 실패 ${chk:-'(결과 없음)'}"; problems=$((problems+1)); fi
+engine_fail=0
+if echo "$chk" | grep -q '"ok":true'; then log "앱 AI 엔진 점검: 통과 $chk"; else log "앱 AI 엔진 점검: 실패 ${chk:-'(결과 없음)'}"; problems=$((problems+1)); engine_fail=1; fi
+if [ "$engine_fail" = 1 ]; then
+  # 결과가 없을 때: 앱이 켜져 있는지, 화면에 무엇이 보이는지 남겨요.
+  sh_ "ps -A 2>/dev/null | grep -i jinjja; ps 2>/dev/null | grep -i jinjja" | sort -u > "$OUT/ps.txt"
+  sh_ "dumpsys window windows" | grep -E "mCurrentFocus|mFocusedApp" | head -3 > "$OUT/focus.txt"
+  sh_ "uiautomator dump /sdcard/ui.xml" >/dev/null; sh_ "cat /sdcard/ui.xml" | grep -o 'text="[^"]\+"' | head -25 > "$OUT/ui.txt"
+fi
 if echo "$chk" | grep -q '"photo":"ok"'; then log "사진 열기 + AI 모델: 통과"; else log "사진 열기 + AI 모델: 실패"; problems=$((problems+1)); fi
 if echo "$chk" | grep -q '"ocr":"ok"'; then log "글자 읽기(ML Kit): 통과"; else log "글자 읽기(ML Kit): 실패 $(echo "$chk" | grep -o '"ocr":"[^"]*"')"; problems=$((problems+1)); fi
 sleep 3
@@ -88,6 +110,12 @@ log "엔진 상태: $(cat "$OUT/engine.json" | head -c 300)"
 echo "==== 엔진·살펴보기 기록"; cat "$OUT/engine-log.txt" 2>/dev/null | tail -40
 echo "==== 꺼진 곳(logcat)"; [ -f "$OUT/crash.txt" ] && head -150 "$OUT/crash.txt"
 echo "==== 글자 읽기·엔진 경고(logcat)"; grep -E " [WEF] JinjjaEngine|ocr failed|mlkit init|MlKit|mlkit|TextRecogn|ocr_pipeline|AndroidRuntime" "$OUT/logcat.txt" | grep -v "^--" | tail -40
+if [ "${engine_fail:-0}" = 1 ]; then
+  echo "==== 앱 프로세스"; cat "$OUT/ps.txt"
+  echo "==== 앞에 보이는 화면"; cat "$OUT/focus.txt"
+  echo "==== 화면 글자"; cat "$OUT/ui.txt"
+  echo "==== 앱 기록(logcat)"; grep -E "ReactNativeJS|ReactNative|SoLoader|Hermes|hermes|jinjja|Jinjja|FATAL|DEBUG +:|UnsatisfiedLink|ActivityManager: (Start proc|Process .*jinjja)" "$OUT/logcat.txt" | grep -v "VM exiting" | tail -70
+fi
 T=$(sh_ "ls -t /data/tombstones/ 2>/dev/null" | grep -v '\.pb$' | head -1)
 if [ -n "$T" ]; then echo "==== tombstone $T"; sh_ "cat /data/tombstones/$T" | head -90 | tee "$OUT/tombstone.txt"; fi
 [ "$problems" -eq 0 ] && log "결과: 통과" || log "결과: 문제 ${problems}개"

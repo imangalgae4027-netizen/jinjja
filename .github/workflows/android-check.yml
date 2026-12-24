@@ -1,7 +1,7 @@
 # 안드로이드 점검: 진짜 안드로이드 빌드를 만들고, 여러 안드로이드 버전의 가상 폰(에뮬레이터)에서 돌려 봐요. (무료)
 #  - 빌드: EAS와 같은 방식(expo prebuild → gradle)으로 4가지 CPU(arm64, arm32, x86_64, x86) APK를 만들어요.
 #  - 검사: 예전 안드로이드에 없는 기능을 쓰는지(lint NewApi), 16KB 페이지 폰에서 열리는지(ELF·zip 정렬)
-#  - 가상 폰: 안드로이드 7 · 9 · 11 · 13 · 15(16KB 페이지) · 16에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록
+#  - 가상 폰: 안드로이드 7.0 · 7.1 · 8 · 9 · 11 · 13 · 15(16KB 페이지) · 16에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록
 #  실행: Actions → '안드로이드 점검' → Run workflow. 결과 파일(APK, 화면 사진, 기록)은 실행 화면 아래 Artifacts에 있어요.
 name: 안드로이드 점검
 
@@ -12,15 +12,21 @@ on:
         description: '시험할 가상 폰만(쉼표로, 예: android-7,android-11). 비우면 전부'
         required: false
         default: ''
+      build_run:
+        description: '새로 빌드하지 않고 이전 실행의 빌드(APK)를 다시 쓰기: 그 실행 번호. 비우면 새로 빌드'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 env:
   EXPO_PUBLIC_MODEL_URL: https://github.com/${{ github.repository }}/releases/latest/download/manifest.json
 
 jobs:
   build:
+    if: ${{ inputs.build_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:
@@ -91,6 +97,7 @@ jobs:
 
   emulator:
     needs: build
+    if: ${{ always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.build_run != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -117,6 +124,9 @@ jobs:
         with:
           name: build
           path: check
+          # 이전 실행의 빌드를 쓸 때만 그 실행에서 받아요(비우면 이번 실행의 빌드).
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ inputs.build_run != '' && github.token || '' }}
       - name: 가상 폰 준비 (KVM)
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |

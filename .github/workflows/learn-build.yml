@@ -1,6 +1,6 @@
 # AI 판별 모델 만들기 (무료: 공개 저장소의 GitHub Actions)
 #  - 처음 한 번: Actions 탭 → 'AI 모델 만들기' → Run workflow (mode: full)
-#    백본 후보(clip-b32, clip-b16)를 내보내고, 공개 데이터셋으로 학습해 점수가 좋은 쪽을 배포해요. 1~4시간 걸려요.
+#    백본 후보(clip-b32, clip-b16)를 내보내고, 공개 데이터셋(AI 사진 + AI 영상)으로 학습해 점수가 좋은 쪽을 배포해요. 1~4시간 걸려요.
 #    점수 차이가 작으면(AUC 0.01 안쪽) 폰에서 가벼운 쪽을 골라요. 지금 배포된 모델보다 나빠지면 배포하지 않아요.
 #  - 매달 1일 자동(mode: refresh): 지금 백본은 그대로 두고 최신 데이터셋으로 판정 머리를 다시 학습해요.
 #    시험 점수가 떨어지면 배포하지 않아요.
@@ -18,8 +18,12 @@ on:
         description: '시험할 백본 후보(쉼표로 구분)'
         default: 'clip-b32,clip-b16'
       per_class:
-        description: 'AI·진짜 각각 몇 장으로 학습할지'
-        default: '6000'
+        description: 'AI·진짜 사진 각각 몇 장으로 학습할지(영상은 datasets.json의 폴더별 개수)'
+        default: '5000'
+      dry:
+        description: '시험 삼아 조금만(사진 100장씩, 영상 폴더마다 4개) 돌리고 배포는 하지 않기'
+        default: false
+        type: boolean
   schedule:
     - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
 
@@ -39,6 +43,7 @@ jobs:
         working-directory: learn
     env:
       MODE: ${{ inputs.mode || 'refresh' }}
+      DRY: ${{ inputs.dry && '1' || '' }}
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
@@ -54,14 +59,18 @@ jobs:
         run: python -m unittest discover -s tests
       - name: 학습 자료 개수 맞추기
         env:
-          PER_CLASS: ${{ inputs.per_class || '6000' }}
+          PER_CLASS: ${{ inputs.per_class || '5000' }}
         run: |
           python - <<'EOF'
           import json, os
           d = json.load(open('datasets.json'))
+          dry = bool(os.environ.get('DRY'))
           for s in d:
               if s.get('type') == 'hf':
-                  s['per_class'] = int(os.environ['PER_CLASS'])
+                  s['per_class'] = 100 if dry else int(os.environ['PER_CLASS'])
+              if s.get('type') == 'video_parquet' and dry:
+                  for key in ('groups', 'holdout'):
+                      s[key] = {g: min(int(n), 4) for g, n in s.get(key, {}).items()}
           json.dump(d, open('datasets.json', 'w'), ensure_ascii=False, indent=1)
           EOF
       - name: 백본 준비
@@ -90,7 +99,7 @@ jobs:
         if: env.SKIP != '1'
         run: |
           SPECS=$(ls work/backbones/*.json | paste -sd, -)
-          python -m jinjja_learn.cli embed --backbone "$SPECS" --sources datasets.json --out work/embeds
+          python -m jinjja_learn.cli embed --backbone "$SPECS" --sources datasets.json --out work/embeds --threads 4
       - name: 학습과 고르기
         if: env.SKIP != '1'
         run: |
@@ -101,7 +110,7 @@ jobs:
           done
           python -m jinjja_learn.cli select --heads work/heads --out work/selected.json
       - name: 배포할지 정하기 (시험 점수 관문)
-        if: env.SKIP != '1'
+        if: env.SKIP != '1' && env.DRY != '1'
         run: |
           # full일 때도 지금 배포된 모델과 비교해요(나빠지면 배포하지 않아요).
           if [ "$MODE" = full ]; then mkdir -p current; gh release download --pattern manifest.json --pattern head.json --dir current --clobber || echo "아직 배포된 모델이 없어요."; fi
@@ -111,7 +120,7 @@ jobs:
           python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist $CUR --embeds "work/embeds/$N.npz" --new-items 0
           cat dist/decision.json
       - name: GitHub 릴리스에 올리기
-        if: env.SKIP != '1'
+        if: env.SKIP != '1' && env.DRY != '1'
         run: |
           bash scripts/release.sh dist
           if python -c "import json,sys;sys.exit(0 if json.load(open('dist/decision.json'))['publish'] else 1)"; then
@@ -125,4 +134,16 @@ jobs:
         run: |
           echo "## 학습 결과" >> "$GITHUB_STEP_SUMMARY"
           for r in work/heads/*/report.json; do python -c "import json,sys;r=json.load(open(sys.argv[1]));m=r['metrics'];print(f\"- {r['backbone']['id']}: AUC {m['auc']}, 정확도 {m['acc']}, 답한 것 정확도 {m.get('decisive_acc')}, 답한 비율 {m.get('coverage')}, 알림 오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']}\")" "$r" >> "$GITHUB_STEP_SUMMARY" || true; done
+          for r in work/heads/*/report.json; do python - "$r" >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
+          import json, sys
+          r = json.load(open(sys.argv[1]))
+          parts = r.get("parts", {})
+          for name, label in (("photo", "사진"), ("video_frame", "영상 장면 하나"), ("video", "영상(장면 모아서)")):
+              q = parts.get(name)
+              if q:
+                  print(f"  - {label}: AUC {q['auc']}, 답한 것 정확도 {q.get('decisive_acc')}, 답한 비율 {q.get('coverage')}, 알림 오경보 {q['fpr_ai']}, 알림 잡아냄 {q['tpr_ai']}, 의심 이상 잡아냄 {q['tpr_sus']}")
+          for g, q in parts.get("holdout", {}).items():
+              print(f"  - 처음 보는 생성기 {g}: 영상 {q['clips']}개 중 알림 {q['over_ai']}, 의심 이상 {q['over_sus']}")
+          PY
+          done
           [ -f dist/decision.json ] && python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY" || true

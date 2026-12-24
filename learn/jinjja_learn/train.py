@@ -258,6 +258,55 @@ def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), ancho
             "metrics": m, "groups": report, "anchors": anchors}
 
 
+def _clip_scores(p: np.ndarray, y: np.ndarray, keys: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """영상 장면들('영상키#번호')을 영상 하나로 모아요: 로짓 평균(앱의 항상 살펴보기와 같은 방법)."""
+    q = np.clip(np.asarray(p, np.float64), 1e-4, 1 - 1e-4)
+    z = np.log(q / (1 - q))
+    by: dict[str, list] = {}
+    for zz, yy, k in zip(z, y, keys):
+        c = k.split("#", 1)[0]
+        if c not in by:
+            by[c] = [yy, []]
+        by[c][1].append(zz)
+    yc = np.asarray([v[0] for v in by.values()], np.float64)
+    pc = sigmoid(np.asarray([np.mean(v[1]) for v in by.values()]))
+    return yc, pc
+
+
+def breakdown(X, y, split, groups, keys, theta_w, b: float, T: float, thr: dict) -> dict:
+    """시험 자료를 나눠서 점수를 봐요: 사진, 영상 장면, 영상 하나(장면 모아서), 처음 보는 생성기(holdout)."""
+    X = np.asarray(X, np.float64)
+    y = np.asarray(y, np.float64)
+    split = np.asarray(split)
+    te = split == "test"
+    g = np.asarray(groups)
+    keys = np.asarray(keys)
+    p = sigmoid((X[te] @ np.asarray(theta_w, np.float64) + b) / T)
+    gt, yt, kt = g[te], y[te], keys[te]
+    is_hold = np.asarray([x.startswith("holdout:") for x in gt])
+    is_vid = np.asarray([x.startswith("v:") for x in gt])
+    out: dict = {}
+    photo = ~is_vid & ~is_hold
+    if photo.sum() >= 20 and len(set(yt[photo])) == 2:
+        out["photo"] = metrics(yt[photo], p[photo], thr)
+    if is_vid.sum() >= 20 and len(set(yt[is_vid])) == 2:
+        out["video_frame"] = metrics(yt[is_vid], p[is_vid], thr)
+        yc, pc = _clip_scores(p[is_vid], yt[is_vid], list(kt[is_vid]))
+        if len(yc) >= 20 and len(set(yc)) == 2:
+            out["video"] = metrics(yc, pc, thr)
+    if is_hold.any():
+        hold = {}
+        for name in sorted(set(gt[is_hold])):
+            m = gt == name
+            yc, pc = _clip_scores(p[m], yt[m], list(kt[m]))
+            lab = int(round(float(yc.mean()))) if len(yc) else 0
+            hold[name.split(":", 1)[1]] = {"label": "ai" if lab else "real", "clips": int(len(yc)),
+                                           "over_ai": round(float((pc >= thr["ai"]).mean()), 4) if len(pc) else None,
+                                           "over_sus": round(float((pc >= thr["sus"]).mean()), 4) if len(pc) else None}
+        out["holdout"] = hold
+    return out
+
+
 def evaluate_head(head: dict, X, y) -> dict:
     p = sigmoid((np.asarray(X, np.float64) @ np.asarray(head["w"], np.float64) + head["b"]) / head["T"])
     return metrics(np.asarray(y, np.float64), p, head["thr"])

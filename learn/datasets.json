@@ -1,27 +1,105 @@
 [
-  {
-    "type": "hf",
-    "name": "openfake",
-    "path": "ComplexDataLab/OpenFake",
-    "split": "train",
-    "image": "image",
-    "label": "label",
-    "fake": [
-      "fake"
-    ],
-    "real": [
-      "real"
-    ],
-    "group": "model",
-    "per_class": 3000,
-    "note": "OpenFake core 부분. 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요.",
-    "config": "core",
-    "id": "image_sha256"
+ {
+  "type": "hf",
+  "name": "openfake",
+  "path": "ComplexDataLab/OpenFake",
+  "split": "train",
+  "image": "image",
+  "label": "label",
+  "fake": [
+   "fake"
+  ],
+  "real": [
+   "real"
+  ],
+  "group": "model",
+  "per_class": 3000,
+  "note": "OpenFake core 부분. 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요.",
+  "config": "core",
+  "id": "image_sha256"
+ },
+ {
+  "type": "video_parquet",
+  "name": "gpttrace",
+  "repo": "nakas/gpttrace-video-v1",
+  "frames": 2,
+  "note": "AI 영상(Sora 2, Veo 3.1, Kling 3·4, Seedance, Hailuo, Wan, Vidu, Grok, Gemini 등)과 진짜 영상(유튜브 쇼츠·일반, Flickr, 화면 녹화, 게임·애니메이션 등). 폴더(group)마다 라이선스가 달라요(각 줄의 licence 칸). 영상 자체는 내려받아 장면 요약값만 만들고 다시 나눠 주지 않아요. 닫힌 모델(Sora·Veo·Kling 등)의 결과물은 그 회사 약관도 따라요. 'no-licence-drop'(MiniMax-H3, Luma ray2)과 평가 전용 폴더는 학습에 쓰지 않아요.",
+  "groups": {
+   "scivb-sora-2-ai": 150,
+   "visphy-sora-2-ai": 150,
+   "rapid-sora2-gif-ai": 100,
+   "rapid-sora2-pro-gif-ai": 79,
+   "soraexport-sora-ai": 150,
+   "rapid-sora-ai": 80,
+   "vla-veo31-ai": 200,
+   "rapid-veo-3-1-ai": 200,
+   "scivb-veo-3-1-ai": 120,
+   "scivb-veo-3-1-fast-ai": 80,
+   "visphy-veo31-ai": 120,
+   "rapid-veo3-ai": 80,
+   "rapid-kling-v3-pro-ai": 150,
+   "rapid-kling-3-0-pro-ai": 120,
+   "rapid-kling-4-0-ai": 120,
+   "rapid-kling-video-4-0-ai": 80,
+   "scivb-kling-2-6-ai": 80,
+   "rewardbench-kling1-5-ai": 50,
+   "seedance15-ai": 150,
+   "rapid-dreamina-seedance-2-5-ai": 150,
+   "scivb-seedance-2-0-ai": 100,
+   "aigvd-aigvdbench-closed-jimeng-ai": 50,
+   "rapid-hailuo-02-ai": 99,
+   "rewardbench-minimax-ai": 60,
+   "rapid-wan-3-0-ai": 150,
+   "scivb-wan-2-6-ai": 80,
+   "scivb-wan2-2-5b-ai": 60,
+   "gen-wan22a14b-ai": 60,
+   "nzc-wan21-14b-ai": 50,
+   "rapid-vidu-q3-ai": 100,
+   "rapid-vidu-q4-ai": 80,
+   "rapid-vidu-q3-pro-ai": 70,
+   "rapid-grok-imagine-video-1-5-ai": 150,
+   "rapid-gemini-omni-flash-1-1-ai": 120,
+   "scivb-gemini-omni-flash-ai": 80,
+   "rapid-pixverse-v5-6-ai": 80,
+   "rapid-skyreels-v4-ai": 60,
+   "rapid-hidream-o1-video-ai": 60,
+   "rapid-kairos-3-1-ai": 50,
+   "rapid-marey-ai": 50,
+   "rapid-pika2-2-ai": 50,
+   "deepaction-runway-ai": 50,
+   "aigvd-aigvdbench-closed-gen3-ai": 50,
+   "ovi-javis-ai": 60,
+   "rapid-flux-3-video-ai": 50,
+   "scivb-longcat-video-ai": 40,
+   "rapid-cosmos-3-nano-ai": 40,
+   "genbuster-ltxvideo-ai": 40,
+   "omnifake-full-ai": 50,
+   "ytsfv-human": 1000,
+   "ytugc-human": 400,
+   "finevideo-human": 700,
+   "yfcc-human": 600,
+   "hardreal-screenrec-human": 300,
+   "hardneg-real-human": 300,
+   "genbuster-real-human": 250,
+   "omnifake-real-human": 150,
+   "aigvd-real-human": 150,
+   "hardreal-game-human": 150,
+   "hardreal-blender-human": 120,
+   "hardreal-dashcam-human": 100,
+   "hardreal-prelinger-human": 80,
+   "meva-cctv-human": 60,
+   "nasa-human": 80,
+   "h1m-ego-human": 80,
+   "physiq-real-human": 40
   },
-  {
-    "type": "folder",
-    "name": "mine",
-    "path": "data/mine",
-    "note": "직접 모은 사진: data/mine/ai/(AI로 만든 것), data/mine/real/(진짜 찍은 것). 하위 폴더 이름이 종류(group)가 돼요."
+  "holdout": {
+   "rapid-happyhorse-1-1-ai": 116
   }
+ },
+ {
+  "type": "folder",
+  "name": "mine",
+  "path": "data/mine",
+  "note": "직접 모은 사진: data/mine/ai/(AI로 만든 것), data/mine/real/(진짜 찍은 것). 하위 폴더 이름이 종류(group)가 돼요."
+ }
 ]

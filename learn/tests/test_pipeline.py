@@ -376,3 +376,114 @@ class HFReader(unittest.TestCase):
             self.assertEqual(len({key for *_, key in out}), len(out))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _mp4(rng, seconds: float = 2.0, w: int = 160, h: int = 120, gop: int = 12, fps: int = 24) -> bytes:
+    """시험용 짧은 영상(mpeg4). 키프레임이 gop장마다 있어요."""
+    import io
+
+    import av
+
+    buf = io.BytesIO()
+    c = av.open(buf, mode="w", format="mp4")
+    st = c.add_stream("mpeg4", rate=fps)
+    st.codec_context.width, st.codec_context.height, st.codec_context.pix_fmt = w, h, "yuv420p"
+    st.codec_context.gop_size = gop
+    base = (rng.random((h, w, 3)) * 255).astype(np.uint8)
+    for i in range(int(seconds * fps)):
+        img = np.roll(base, i * 2, axis=1)
+        for p in st.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+            c.mux(p)
+    for p in st.encode():
+        c.mux(p)
+    c.close()
+    return buf.getvalue()
+
+
+class VideoReader(unittest.TestCase):
+    """영상 데이터셋 읽기: 폴더(생성기)마다 정한 개수만, 영상마다 장면 1~2장, 맨 앞 장면은 되도록 빼고, 망가진 영상은 건너뛰어요."""
+
+    def test_reads_groups_caps_holdout_and_splits_by_clip(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        from jinjja_learn import data
+
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            rng = np.random.default_rng(1)
+            for g, label, n in (("gen-x-ai", "ai", 6), ("cam-human", "human", 6), ("hold-ai", "ai", 3)):
+                (tmp / g).mkdir()
+                rows = {"id": [], "label": [], "video": []}
+                for i in range(n):
+                    rows["id"].append(f"{g}-{i}")
+                    rows["label"].append(label)
+                    rows["video"].append(b"not a video" if (g == "gen-x-ai" and i == 2) else _mp4(rng, gop=12 if i % 2 else 1000))
+                pq.write_table(pa.table(rows), str(tmp / g / f"{g}-0000.parquet"))
+            src = {"type": "video_parquet", "name": "t", "local": str(tmp), "frames": 2,
+                   "groups": {"gen-x-ai": 4, "cam-human": 5}, "holdout": {"hold-ai": 3}}
+            out = list(data.iter_video_parquet(src, seed=0, log=lambda *a: None))
+            clips = {}
+            for rgb, y, g, k in out:
+                self.assertIn("#", k)
+                clips.setdefault(k.split("#")[0], []).append((y, g))
+                self.assertEqual(rgb.ndim, 3)
+            # 정한 개수만큼, 망가진 영상은 빼고
+            by_group = {}
+            for c, v in clips.items():
+                by_group[v[0][1]] = by_group.get(v[0][1], 0) + 1
+                self.assertLessEqual(len(v), 2)
+                self.assertEqual(len({x[0] for x in v}), 1)
+            self.assertEqual(by_group, {"v:gen-x-ai": 4, "v:cam-human": 5, "holdout:v:hold-ai": 3})
+            self.assertNotIn("t:gen-x-ai-2", clips)
+            self.assertEqual({v[0][0] for c, v in clips.items() if "human" in c}, {0})
+            # 같은 영상의 장면은 같은 묶음
+            for c in clips:
+                self.assertEqual(len({data.split_of(f"{c}#0"), data.split_of(f"{c}#1")}), 1)
+            # 키프레임이 맨 앞뿐인 영상(gop 1000)도 가운데 장면 하나는 나와요
+            self.assertTrue(any(len(v) == 1 for v in clips.values()))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_screen_like_sizes(self):
+        from jinjja_learn import data
+
+        rng = np.random.default_rng(0)
+        tall = (rng.random((1920, 1080, 3)) * 255).astype(np.uint8)
+        wide = (rng.random((720, 1280, 3)) * 255).astype(np.uint8)
+        a = data.screen_like(tall, rng, train=True)
+        self.assertEqual(a.shape[1], 720)
+        b = data.screen_like(wide, rng, train=True)
+        self.assertTrue(405 <= b.shape[1] <= 720)
+        c1 = data.screen_like(wide, np.random.default_rng(5), train=False)
+        c2 = data.screen_like(wide, np.random.default_rng(9), train=False)
+        self.assertEqual(c1.shape, (360, 640, 3))
+        self.assertTrue(np.array_equal(c1, c2))  # 시험 자료는 늘 같은 방법
+
+    def test_breakdown_photo_video_holdout(self):
+        rng = np.random.default_rng(0)
+        n = 400
+        X = rng.normal(0, 1, (n, 4))
+        y = (rng.random(n) < 0.5).astype(float)
+        X[:, 0] += (y * 2 - 1) * 1.5
+        split = np.asarray(["test"] * n)
+        groups, keys = [], []
+        for i in range(n):
+            if i < 150:
+                groups.append("img"); keys.append(f"p:{i}")
+            elif i < 370:
+                groups.append("v:gen" if y[i] else "v:cam"); keys.append(f"v:{i // 2}#{i % 2}")
+            else:
+                y[i] = 1; X[i, 0] = 2.0
+                groups.append("holdout:v:new"); keys.append(f"h:{i // 2}#{i % 2}")
+        for i in range(151, 370, 2):  # 같은 영상의 두 장면은 정답이 같아요
+            y[i] = y[i - 1]
+            groups[i] = groups[i - 1]
+        thr = {"sus": 0.6, "ai": 0.85, "low": 0.3}
+        out = train.breakdown(X, y, split, groups, keys, np.asarray([1.0, 0, 0, 0]), 0.0, 1.0, thr)
+        self.assertIn("photo", out)
+        self.assertIn("video_frame", out)
+        self.assertIn("video", out)
+        self.assertLess(out["video"]["n_test"], out["video_frame"]["n_test"])  # 영상은 장면을 모아서 하나
+        self.assertEqual(set(out["holdout"]), {"v:new"})
+        self.assertEqual(out["holdout"]["v:new"]["label"], "ai")

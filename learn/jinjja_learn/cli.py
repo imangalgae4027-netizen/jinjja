@@ -48,17 +48,25 @@ def cmd_embed(a):
         if batch_img:
             for i, emb in enumerate(embs):
                 X[i].append(emb.embed(batch_img))
-            for yy, g, k in batch_meta:
-                y.append(yy); group.append(g); keys.append(k); split.append(data.split_of(k))
+            for yy, g, k, sp in batch_meta:
+                y.append(yy); group.append(g); keys.append(k); split.append(sp)
             batch_img.clear(); batch_meta.clear()
 
+    import time
+    t0 = time.time()
     for rgb, yy, g, k in data.iter_sources(sources, a.seed):
-        batch_img.append(data.phone_like(rgb, rng, a.augment) if data.split_of(k) == "train" else rgb)
-        batch_meta.append((yy, g, k))
+        # holdout 종류는 시험에만(처음 보는 생성기), 나머지는 자료 이름으로 학습·확인·시험을 나눠요(영상은 영상 단위).
+        sp = "test" if g.startswith("holdout:") else data.split_of(k)
+        if g.startswith("v:") or g.startswith("holdout:v:"):
+            img = data.screen_like(rgb, rng, train=(sp == "train"))  # 영상 장면: 휴대폰 화면에서 보는 모습처럼
+        else:
+            img = data.phone_like(rgb, rng, a.augment) if sp == "train" else rgb
+        batch_img.append(img)
+        batch_meta.append((yy, g, k, sp))
         if len(batch_img) >= 32:
             flush()
             if len(y) % 512 == 0:
-                print(f"  {len(y)}장")
+                print(f"  {len(y)}장 ({len(y) / max(1e-9, time.time() - t0):.1f}장/초)")
     flush()
     if not y:
         sys.exit("자료가 하나도 없어요. datasets.json을 확인해 주세요.")
@@ -135,11 +143,19 @@ def cmd_train(a):
     version = a.version or pack.version_now()
     hj = pack.head_json(res, X, y, version, spec["id"])
     (out / "head.json").write_text(json.dumps(hj, separators=(",", ":")))
+    keys = [str(k) for k in z["key"]] + ["contrib"] * len(yc)
+    parts = train.breakdown(X, y, split, group, keys, res["w"], res["b"], res["T"], res["thr"])
     report = {"backbone": spec, "metrics": res["metrics"], "thr": res["thr"], "T": res["T"], "lam": res["lam"],
-              "groups": res["groups"], "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
+              "groups": res["groups"], "parts": parts, "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     m = res["metrics"]
     print(f"[학습] {spec['id']} AUC {m['auc']} 정확도 {m['acc']} 답한 것 정확도 {m.get('decisive_acc')} (답한 비율 {m.get('coverage')}) 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
+    for name, label in (("photo", "사진"), ("video_frame", "영상 장면 하나"), ("video", "영상(장면 모아서)")):
+        if name in parts:
+            q = parts[name]
+            print(f"  [{label}] AUC {q['auc']}, 답한 것 정확도 {q.get('decisive_acc')} (답한 비율 {q.get('coverage')}), 알림 오경보 {q['fpr_ai']}, 알림 잡아냄 {q['tpr_ai']}, 의심 이상 잡아냄 {q['tpr_sus']}, 수 {q['n_test']}")
+    for gname, q in parts.get("holdout", {}).items():
+        print(f"  [처음 보는 생성기 {gname}] 영상 {q['clips']}개 중 알림 {q['over_ai']}, 의심 이상 {q['over_sus']}")
 
 
 def cmd_select(a):

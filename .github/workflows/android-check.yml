@@ -92,7 +92,7 @@ jobs:
   emulator:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       ANDROID_AVD_HOME: /home/runner/avd
     strategy:
@@ -100,6 +100,8 @@ jobs:
       matrix:
         include:
           - { name: android-7, api: 24, img: google_apis }
+          - { name: android-7-aosp, api: 24, img: default }
+          - { name: android-7.1, api: 25, img: google_apis }
           - { name: android-8, api: 26, img: google_apis }
           - { name: android-9, api: 28, img: google_apis }
           - { name: android-11, api: 30, img: google_apis }
@@ -151,10 +153,23 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores 2 > /tmp/emu.txt 2>&1 &
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           # 가상 폰이 켜지지 않으면 기다리지 않고 기록을 남기고 끝내요.
-          if ! timeout 420 adb wait-for-device; then echo "가상 폰이 켜지지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
+          start=$SECONDS
+          if ! timeout 420 adb wait-for-device; then echo "가상 폰이 켜지지 않았어요"; adb devices; tail -60 /tmp/emu.txt; exit 1; fi
           booted=0
-          for i in $(seq 1 120); do [ "$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }; sleep 5; done
-          if [ "$booted" != 1 ]; then echo "가상 폰 부팅이 끝나지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
+          # 부팅은 길어도 15분까지만 기다려요(그 뒤에는 기록을 남기고 끝내요).
+          while [ $((SECONDS - start)) -lt 900 ]; do
+            [ "$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }
+            sleep 5
+          done
+          if [ "$booted" != 1 ]; then
+            echo "가상 폰 부팅이 끝나지 않았어요 ($((SECONDS - start))초)"
+            adb devices
+            timeout 20 adb shell getprop 2>&1 | grep -E "boot|init.svc.(zygote|bootanim|surfaceflinger|servicemanager)" | head -20
+            echo "---- 가상 폰 기록(logcat 끝부분)"; timeout 30 adb logcat -d -t 120 2>&1 | tail -120
+            echo "---- 에뮬레이터 기록"; tail -60 /tmp/emu.txt
+            exit 1
+          fi
+          echo "부팅까지 $((SECONDS - start))초"
           sleep 20
           timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"

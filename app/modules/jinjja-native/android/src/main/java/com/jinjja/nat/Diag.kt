@@ -89,6 +89,7 @@ object Diag {
   // 네이티브 오류 기록(protobuf, system/core/debuggerd/proto/tombstone.proto)에서
   // 신호, 중단 메시지, 원인, 꺼진 스레드의 맨 위 함수들만 뽑아요. 읽지 못하면 빈 글자.
   private fun tombstone(x: android.app.ApplicationExitInfo): String = try {
+    if (Build.VERSION.SDK_INT < 31) throw UnsupportedOperationException("sdk")
     val bytes = x.getTraceInputStream()?.use { input ->
       val out = java.io.ByteArrayOutputStream()
       val buf = ByteArray(16384)

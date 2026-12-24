@@ -61,7 +61,8 @@
           "microphonePermission": false
         }
       ],
-      "./plugins/withProcessGuard"
+      "./plugins/withProcessGuard",
+      "./plugins/withArchitectures"
     ],
     "extra": {
       "eas": {

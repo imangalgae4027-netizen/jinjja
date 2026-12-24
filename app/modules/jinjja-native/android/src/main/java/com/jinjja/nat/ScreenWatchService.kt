@@ -24,6 +24,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import androidx.annotation.RequiresApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -262,6 +263,7 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   private fun step() {
+    if (Build.VERSION.SDK_INT < 30) return // 화면 한 장 보기는 안드로이드 11부터(서비스도 그때만 켜져요)
     try {
       stepInner()
     } catch (e: Throwable) {
@@ -272,6 +274,7 @@ class ScreenWatchService : AccessibilityService() {
     }
   }
 
+  @RequiresApi(30)
   private fun stepInner() {
     if (!running) return
     if (stopRequested()) {
@@ -355,6 +358,7 @@ class ScreenWatchService : AccessibilityService() {
     if (running) schedule(next)
   }
 
+  @RequiresApi(30)
   private fun onShot(shot: ScreenshotResult, app: String?) {
     work?.removeCallbacks(watchdog)
     var next = cfg.intervalMs
@@ -372,6 +376,7 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   // 화면 사진(그래픽 메모리) → 보통 사진, 가로 720픽셀로 줄여요.
+  @RequiresApi(30)
   private fun toBitmap(shot: ScreenshotResult): Bitmap? {
     val hb = shot.getHardwareBuffer()
     try {

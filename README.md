@@ -120,6 +120,7 @@ npx eas-cli@latest build -p ios                          # 애플 개발자 계�
 ### 안드로이드 점검 (GitHub Actions, 무료)
 - Actions → **안드로이드 점검** → Run workflow: EAS와 같은 방식으로 진짜 APK를 만들고, 예전 안드로이드 호환(lint NewApi)과 16KB 페이지 폰 호환(ELF·zip 정렬)을 검사한 뒤, 안드로이드 7·9·11·13·15(16KB)·16 가상 폰에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록까지 해 봐요(`app/scripts/emulator-check.sh`).
 - 가상 폰은 x86_64라서 ARM 칩 전용 문제는 잡지 못해요. 실제 휴대폰의 '원인 보내기'와 함께 봐요.
+- 휴대폰용 APK에는 ARM 칩(arm64-v8a, armeabi-v7a)만 넣어요(`app/plugins/withArchitectures.js`). 안드로이드 휴대폰·태블릿은 사실상 모두 ARM이고, APK 크기가 절반쯤으로 줄어요. 점검용 빌드는 x86_64도 넣어요.
 3. 알림의 **AI 맞아요 / 아니에요**나 결과 화면의 **AI로 만든 거예요 / 직접 찍은 거예요**를 누르면 그 폰의 AI가 배워요. 확실할 때만 눌러 주세요.
 
 ### 6. 스토어에 올리기 전에 할 일

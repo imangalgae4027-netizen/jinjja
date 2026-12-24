@@ -49,7 +49,8 @@ jobs:
           echo "보고서: $R"
           if [ -n "$R" ]; then
             grep -E "NewApi|InlinedApi|WrongConstant|Error:" -A3 "$R" | head -120 || true
-            { echo "### lint (jinjja-native)"; echo '```'; grep -E "errors?, [0-9]+ warnings?|NewApi" "$R" | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            N=$(grep -c "\[NewApi\]" "$R" || true)
+            { echo "### lint (jinjja-native)"; echo "- 예전 안드로이드에 없는 기능을 쓰는 곳(NewApi): ${N}곳"; echo '```'; grep -E "\[NewApi\]|errors?, [0-9]+ warnings?" "$R" | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             mkdir -p ../../check && cp "$R" ../../check/lint.txt
           fi
       - name: 16KB 페이지 폰 호환 검사 (ELF·zip 정렬)
@@ -81,6 +82,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      ANDROID_AVD_HOME: /home/runner/avd
     strategy:
       fail-fast: false
       matrix:
@@ -105,8 +108,11 @@ jobs:
           IMG="system-images;android-${{ matrix.api }};${{ matrix.img }};x86_64"
           yes | "$SM" --licenses >/dev/null || true
           "$SM" --install emulator platform-tools "$IMG" > /tmp/sdk.txt 2>&1 || { tail -20 /tmp/sdk.txt; exit 1; }
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMG" -d pixel_5 --force
-          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> ~/.android/avd/t.avd/config.ini
+          CFG=$(find "$ANDROID_AVD_HOME" ~/.android ~/.config 2>/dev/null -path '*t.avd/config.ini' | head -1)
+          echo "AVD 설정: $CFG"
+          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CFG"
       - name: AI 모델 파일 받기 (최신 릴리스)
         run: |
           mkdir -p model && cd model

@@ -22,21 +22,34 @@ sh_ input keyevent KEYCODE_WAKEUP >/dev/null; sh_ wm dismiss-keyguard >/dev/null
 
 # 시험용 가상 폰이라 adb 설치 검사(Play 프로텍트 확인 창)를 꺼요. 실제 휴대폰에서는 하지 않아요.
 sh_ settings put global verifier_verify_adb_installs 0 >/dev/null; sh_ settings put global package_verifier_enable 0 >/dev/null
-inst() { timeout 300 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; }
-t0=$SECONDS
-if ! inst; then
-  log "설치 1번째 실패($((SECONDS - t0))초): $(tail -3 "$OUT/install.txt" | tr '\n' ' ')"
+# 설치 관리자가 준비될 때까지 기다려요(부팅이 끝났다고 나와도 조금 늦을 때가 있어요).
+for i in $(seq 1 30); do sh_ pm path android | grep -q '^package:' && break; sleep 4; done
+# 설치 방법 세 가지: 보통(adb가 고름) · 파일을 먼저 올리고 설치(--no-streaming) · 직접 pm install.
+# 안드로이드 7(SDK 24~25)에서는 보통 방법(흘려 보내며 설치)이 가끔 멈춰요. 그래서 7에서는 파일을 먼저 올리는 방법부터 써요.
+inst_std() { timeout 240 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; }
+inst_push() { timeout 240 adb install --no-streaming -r -g "$APK" > "$OUT/install.txt" 2>&1; }
+inst_pm() {
+  timeout 120 adb push "$APK" /data/local/tmp/app.apk > "$OUT/install.txt" 2>&1 || return 1
+  timeout 240 adb shell pm install -r -g /data/local/tmp/app.apk 2>&1 | tr -d '\r' >> "$OUT/install.txt"
+  grep -q '^Success' "$OUT/install.txt"
+}
+if [ "${SDK:-30}" -le 25 ] 2>/dev/null; then ways="inst_push inst_std inst_pm"; else ways="inst_std inst_push inst_pm"; fi
+ok=0; n=0
+for way in $ways; do
+  n=$((n + 1)); t0=$SECONDS
+  if $way; then ok=1; break; fi
+  log "설치 ${n}번째($way) 실패($((SECONDS - t0))초): $(tail -3 "$OUT/install.txt" | tr '\n' ' ')"
+  echo "---- 설치 중이던 일"; sh_ "ps -A 2>/dev/null || ps" | grep -E " (pm|installd|dex2oat|app_process)" | head -8
   timeout 30 adb kill-server >/dev/null 2>&1; timeout 30 adb start-server >/dev/null 2>&1; timeout 120 adb wait-for-device
   timeout 60 adb root >/dev/null 2>&1; sleep 4; timeout 120 adb wait-for-device
-  t0=$SECONDS
-  if ! inst; then
-    log "설치 실패($((SECONDS - t0))초): $(tail -3 "$OUT/install.txt" | tr '\n' ' ')"
-    echo "---- 설치 기록"; tail -20 "$OUT/install.txt"
-    echo "---- 가상 폰 기록(PackageManager)"; timeout 30 adb logcat -d 2>/dev/null | grep -E "PackageManager|installd|dex2oat|PackageInstaller" | tail -40
-    exit 1
-  fi
+done
+if [ "$ok" != 1 ]; then
+  log "설치 실패: 세 가지 방법 모두 안 됐어요"
+  echo "---- 설치 기록"; tail -20 "$OUT/install.txt"
+  echo "---- 가상 폰 기록(PackageManager)"; timeout 30 adb logcat -d 2>/dev/null | grep -E "PackageManager|installd|dex2oat|PackageInstaller" | tail -40
+  exit 1
 fi
-log "설치 성공($((SECONDS - t0))초)"
+log "설치 성공($way, $((SECONDS - t0))초)"
 adb logcat -c
 
 # 2) 처음 켜기: 와이파이로 보이면 앱이 스스로 AI 모델(약 90MB)을 받아요.

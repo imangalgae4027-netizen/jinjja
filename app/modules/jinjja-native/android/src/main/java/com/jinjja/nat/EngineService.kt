@@ -45,7 +45,7 @@ class EngineService : Service() {
     } catch (e: Throwable) {
     }
     // 글자 읽기(ML Kit)는 보통 앱 화면 프로세스에서만 저절로 준비돼요. 이 프로세스에서도 준비해요.
-    try { com.google.mlkit.common.MlKit.initialize(this) } catch (e: Throwable) {}
+    try { com.google.mlkit.common.MlKit.initialize(this) } catch (e: Throwable) { Log.w(TAG, "mlkit init", e) }
     val t = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "jinjja-engine-idle").apply { setDaemon(true) } }
     t.scheduleWithFixedDelay({ idleCheck() }, 60L, 60L, TimeUnit.SECONDS)
     timer = t
@@ -177,7 +177,10 @@ class EngineService : Service() {
       Guard.fail(this, "ocr", "timeout")
       emptyList<String>()
     } catch (e: Throwable) {
-      emptyList<String>()
+      // 글자를 못 읽은 이유를 남겨요(앱의 점검과 오류 보고에 나와요).
+      Log.w(TAG, "ocr failed", e)
+      val c = if (e is java.util.concurrent.ExecutionException && e.cause != null) e.cause!! else e
+      throw Fail(Engine.E_FAILED, "ocr: " + c.toString().take(300))
     } finally {
       Guard.end(this)
     }

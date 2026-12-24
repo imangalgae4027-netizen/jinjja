@@ -234,6 +234,21 @@ def cmd_publish(a):
             # 같은 시험 자료를 사진·영상으로 나눠서도 지금 모델과 비교해요
             old_parts = train.breakdown(z["X"], z["y"].astype(np.float64), z["split"].astype(str), [str(g) for g in z["group"]],
                                         [str(k) for k in z["key"]], old_head["w"], old_head["b"], old_head["T"], old_head["thr"])
+            # 사진은 지금 모델의 사진 머리가 같은 사진 시험에서 더 좋으면 그대로 두고, 영상 머리만 새로 더해요.
+            # (사진을 덜 배운 새 사진 머리 때문에 사진 점수가 조금이라도 떨어지는 일이 없게)
+            if report.get("video_head") and old_m and new_m["auc"] < old_m["auc"]:
+                hj_new = json.loads((sel / "head.json").read_text())
+                hj_old = json.loads((cur / "head.json").read_text())
+                if hj_new.get("video") and hj_old.get("dim") == hj_new.get("dim"):
+                    merged = {**hj_old, "version": report["version"], "backbone": spec["id"], "metrics": old_m, "video": hj_new["video"]}
+                    (sel / "head.json").write_text(json.dumps(merged, separators=(",", ":")))
+                    print(f"[사진 머리] 지금 모델 것이 사진 시험에서 더 좋아서 그대로 써요(AUC {old_m['auc']} ≥ 새 {new_m['auc']}). 영상 머리만 새로 더해요.")
+                    new_m = old_m
+                    report["metrics"] = old_m
+                    report["thr"] = hj_old["thr"]
+                    report["photo_head"] = "kept"
+                    report.setdefault("parts", {})["photo"] = old_parts.get("photo", report.get("parts", {}).get("photo"))
+                    (sel / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             old_m = old_head["metrics"] or None
     state_new = int(a.new_items)

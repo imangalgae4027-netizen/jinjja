@@ -601,3 +601,58 @@ class DualHead(unittest.TestCase):
             self.assertNotIn("v:gen", rep["groups"])  # 사진 머리 보고서에는 영상이 없어요
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class KeepPhotoHead(unittest.TestCase):
+    """새 사진 머리가 사진 시험에서 지금 것보다 못하면, 지금 사진 머리는 그대로 두고 영상 머리만 더해서 배포해요."""
+
+    def test_publish_merges_old_photo_head_with_new_video_head(self):
+        import types
+
+        rng = np.random.default_rng(11)
+        D = 8
+        rows = []
+        for i in range(900):
+            yy = i % 2
+            e = rng.normal(0, 1, D); e[0] += 1.2 if yy else -1.2
+            rows.append((e, yy, "photo", f"p:{i}"))
+        for c in range(450):
+            yy = c % 2
+            for f in range(2):
+                e = rng.normal(0, 1, D); e[1] += 2.0 if yy else -2.0
+                rows.append((e, yy, "v:gen" if yy else "v:cam", f"v:{c}#{f}"))
+        X = np.stack([r[0] for r in rows]).astype(np.float32)
+        X /= np.linalg.norm(X, axis=1, keepdims=True)
+        from jinjja_learn import data
+        keys = [r[3] for r in rows]
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            np.savez_compressed(tmp / "e.npz", X=X, y=np.asarray([r[1] for r in rows], np.int8),
+                                split=np.asarray([data.split_of(k) for k in keys]), group=np.asarray([r[2] for r in rows]),
+                                key=np.asarray(keys), backbone="t@2")
+            onnx_path = tmp / "t.onnx"
+            onnx_path.write_bytes(b"x")
+            spec = {"id": "t@2", "name": "t", "path": str(onnx_path), "file": "t.onnx", "sha256": backbones.sha256(onnx_path), "bytes": 1,
+                    "input": "i", "output": "o", "size": 8, "mean": [0, 0, 0], "std": [1, 1, 1], "dim": D, "compatible_with": "t@1"}
+            (tmp / "b.json").write_text(json.dumps(spec))
+            cli.cmd_train(types.SimpleNamespace(embeds=str(tmp / "e.npz"), backbone=str(tmp / "b.json"), contrib=None, out=str(tmp / "h"), version="v2"))
+            # 지금 모델: 사진 단서(0번 축)를 아주 잘 아는 사진 머리, 영상 머리는 없어요
+            cur = tmp / "cur"; cur.mkdir()
+            w = np.zeros(D, np.float32); w[0] = 30.0
+            old = {"format": 1, "version": "v1", "backbone": "t@1", "dim": D, "w": pack.b64(w), "b": 0.0, "T": 1.0,
+                   "thr": {"sus": 0.6, "ai": 0.9, "low": 0.3}, "anchors": {"n": 0, "q": "", "s": "", "y": ""}, "metrics": {}}
+            (cur / "head.json").write_text(json.dumps(old))
+            (cur / "manifest.json").write_text(json.dumps({"backbone": {"id": "t@1", "sha256": "old", "bytes": 1, "dim": D, "url": "u"}}))
+            (tmp / "sel.json").write_text(json.dumps({"dir": str(tmp / "h")}))
+            cli.cmd_publish(types.SimpleNamespace(selected=str(tmp / "sel.json"), repo="me/r", out=str(tmp / "dist"), current=str(cur),
+                                                  embeds=str(tmp / "e.npz"), new_items="0", backbone_onnx=None))
+            d = json.loads((tmp / "dist" / "decision.json").read_text())
+            self.assertTrue(d["publish"], d["reason"])
+            hj = json.loads((tmp / "dist" / "head.json").read_text())
+            self.assertEqual(hj["w"], old["w"])  # 사진 머리는 지금 것 그대로
+            self.assertIn("video", hj)            # 영상 머리는 새로
+            self.assertEqual(hj["backbone"], "t@2")
+            rep = json.loads((tmp / "dist" / "report.json").read_text())
+            self.assertEqual(rep.get("photo_head"), "kept")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

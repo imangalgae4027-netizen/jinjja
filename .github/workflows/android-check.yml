@@ -153,7 +153,7 @@ jobs:
           # 가상 폰이 켜지지 않으면 기다리지 않고 기록을 남기고 끝내요.
           if ! timeout 420 adb wait-for-device; then echo "가상 폰이 켜지지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
           booted=0
-          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }; sleep 5; done
+          for i in $(seq 1 120); do [ "$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }; sleep 5; done
           if [ "$booted" != 1 ]; then echo "가상 폰 부팅이 끝나지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
           sleep 20
           timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?

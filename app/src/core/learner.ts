@@ -112,11 +112,13 @@ export function fit(g: Head, p: Personal): Personal {
 }
 
 // 실제로 쓰는 판정 머리 = 전역 + 이 폰의 보정값
-export function effective(g: Head, p: Personal | null): Pick<Head, 'version' | 'dim' | 'w' | 'b' | 'T' | 'thr'> {
-  if (!p || p.dim !== g.dim || p.buf.length < LIMITS.minExamples) return { version: g.version, dim: g.dim, w: g.w, b: g.b, T: g.T, thr: g.thr };
+// 영상 머리(g.video)는 그대로 넘겨요. 이 폰에서 배운 차이(dw)는 사진 머리에만 더해요(영상 머리는 모두가 함께 배운 그대로).
+export function effective(g: Head, p: Personal | null): Pick<Head, 'version' | 'dim' | 'w' | 'b' | 'T' | 'thr' | 'video'> {
+  const video = g.video ? { video: g.video } : {};
+  if (!p || p.dim !== g.dim || p.buf.length < LIMITS.minExamples) return { version: g.version, dim: g.dim, w: g.w, b: g.b, T: g.T, thr: g.thr, ...video };
   const w = new Float32Array(g.dim);
   for (let i = 0; i < g.dim; i++) w[i] = g.w[i] + p.dw[i];
-  return { version: `${g.version}+p${p.buf.length}`, dim: g.dim, w, b: g.b + p.db, T: g.T, thr: g.thr };
+  return { version: `${g.version}+p${p.buf.length}`, dim: g.dim, w, b: g.b + p.db, T: g.T, thr: g.thr, ...video };
 }
 
 // 저장 형식: 요약값은 정수 8비트로 줄여 저장해요.

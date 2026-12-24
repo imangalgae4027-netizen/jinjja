@@ -13,7 +13,17 @@ export interface Thresholds {
   vlow?: number;
 }
 
+// 영상 머리: AI 영상 장면으로 따로 배운 판정(예전 모델에는 없어요). 같은 요약값을 써요.
+export interface VideoHead {
+  w: Float32Array;
+  b: number;
+  T: number;
+  thr: Thresholds; // 장면 하나(sus·ai·low)와 영상 하나(vsus·vai·vlow) 기준
+  metrics: Record<string, number>;
+}
+
 export interface Head {
+  video?: VideoHead;
   version: string;
   backbone: string; // 이 머리가 맞춰진 백본 모델 이름
   dim: number;
@@ -27,6 +37,38 @@ export interface Head {
 
 const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
 
+function parseThr(t: any): Thresholds | null {
+  const sus = t?.sus, ai = t?.ai, low0 = t?.low;
+  if (!isNum(sus) || !isNum(ai) || !(sus > 0 && sus < ai && ai < 1)) return null;
+  const low = isNum(low0) && low0 > 0 && low0 < sus ? low0 : undefined;
+  const vsus = t?.vsus, vai = t?.vai, vlow0 = t?.vlow;
+  const video = isNum(vsus) && isNum(vai) && vsus > 0 && vsus < vai && vai < 1;
+  const vlow = video && isNum(vlow0) && vlow0 > 0 && vlow0 < vsus ? vlow0 : undefined;
+  return {
+    sus, ai,
+    ...(low === undefined ? {} : { low }),
+    ...(video ? { vsus, vai } : {}),
+    ...(vlow === undefined ? {} : { vlow }),
+  };
+}
+
+// 영상 머리 읽기: 이상하면 없는 것으로 봐요(사진 머리만 써요).
+function parseVideo(v: any, dim: number): VideoHead | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  try {
+    const w = b64ToF32(String(v.w ?? ''));
+    if (w.length !== dim || !isNum(v.b) || !isNum(v.T) || v.T <= 0) return undefined;
+    for (let i = 0; i < w.length; i++) if (!Number.isFinite(w[i])) return undefined;
+    const thr = parseThr(v.thr);
+    if (!thr) return undefined;
+    const metrics: Record<string, number> = {};
+    for (const [k, x] of Object.entries(v.metrics ?? {})) if (isNum(x)) metrics[k] = x;
+    return { w, b: v.b, T: v.T, thr, metrics };
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseHead(json: unknown): Head {
   const j = json as Record<string, any>;
   if (!j || typeof j !== 'object' || j.format !== 1) throw new Error('판정 모델 형식이 맞지 않아요.');
@@ -35,12 +77,8 @@ export function parseHead(json: unknown): Head {
   const w = b64ToF32(String(j.w ?? ''));
   if (w.length !== dim) throw new Error('판정 모델 가중치 길이가 맞지 않아요.');
   if (!isNum(j.b) || !isNum(j.T) || j.T <= 0) throw new Error('판정 모델 값이 이상해요.');
-  const sus = j.thr?.sus, ai = j.thr?.ai, low0 = j.thr?.low;
-  if (!isNum(sus) || !isNum(ai) || !(sus > 0 && sus < ai && ai < 1)) throw new Error('판정 기준값이 이상해요.');
-  const low = isNum(low0) && low0 > 0 && low0 < sus ? low0 : undefined;
-  const vsus = j.thr?.vsus, vai = j.thr?.vai, vlow0 = j.thr?.vlow;
-  const video = isNum(vsus) && isNum(vai) && vsus > 0 && vsus < vai && vai < 1;
-  const vlow = video && isNum(vlow0) && vlow0 > 0 && vlow0 < vsus ? vlow0 : undefined;
+  const thr = parseThr(j.thr);
+  if (!thr) throw new Error('판정 기준값이 이상해요.');
   for (let i = 0; i < w.length; i++) if (!Number.isFinite(w[i])) throw new Error('판정 모델에 잘못된 숫자가 있어요.');
 
   const anchors: Head['anchors'] = { e: [], y: [] };
@@ -57,16 +95,13 @@ export function parseHead(json: unknown): Head {
   }
   const metrics: Record<string, number> = {};
   for (const [k, v] of Object.entries(j.metrics ?? {})) if (isNum(v)) metrics[k] = v;
+  const video = parseVideo(j.video, dim);
   return {
+    ...(video ? { video } : {}),
     version: String(j.version ?? ''),
     backbone: String(j.backbone ?? ''),
     dim, w, b: j.b, T: j.T,
-    thr: {
-      sus, ai,
-      ...(low === undefined ? {} : { low }),
-      ...(video ? { vsus, vai } : {}),
-      ...(vlow === undefined ? {} : { vlow }),
-    },
+    thr,
     anchors, metrics,
   };
 }
@@ -115,13 +150,25 @@ export interface NativeHead {
   thrSusV?: number;
   thrAiV?: number;
   thrLowV?: number;
+  video?: NativeHead; // 영상 머리(있을 때만)
 }
 
-export function toNative(h: Pick<Head, 'version' | 'dim' | 'w' | 'b' | 'T' | 'thr'>): NativeHead {
+function nativeThr(out: NativeHead, t: Thresholds) {
+  out.thrSus = t.sus;
+  out.thrAi = t.ai;
+  if (t.low !== undefined) out.thrLow = t.low;
+  if (t.vsus !== undefined && t.vai !== undefined) { out.thrSusV = t.vsus; out.thrAiV = t.vai; }
+  if (t.vlow !== undefined) out.thrLowV = t.vlow;
+}
+
+export function toNative(h: Pick<Head, 'version' | 'dim' | 'w' | 'b' | 'T' | 'thr' | 'video'>): NativeHead {
   // Float32는 유효숫자 9자리면 그대로 되살아나요.
   const out: NativeHead = { format: 1, version: h.version, dim: h.dim, w: Array.from(h.w, v => Number(v.toPrecision(9))), b: h.b, T: h.T, thrSus: h.thr.sus, thrAi: h.thr.ai };
-  if (h.thr.low !== undefined) out.thrLow = h.thr.low;
-  if (h.thr.vsus !== undefined && h.thr.vai !== undefined) { out.thrSusV = h.thr.vsus; out.thrAiV = h.thr.vai; }
-  if (h.thr.vlow !== undefined) out.thrLowV = h.thr.vlow;
+  nativeThr(out, h.thr);
+  if (h.video) {
+    const v: NativeHead = { format: 1, version: h.version, dim: h.dim, w: Array.from(h.video.w, x => Number(x.toPrecision(9))), b: h.video.b, T: h.video.T, thrSus: h.video.thr.sus, thrAi: h.video.thr.ai };
+    nativeThr(v, h.video.thr);
+    out.video = v;
+  }
   return out;
 }

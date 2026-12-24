@@ -25,9 +25,14 @@ def quantize_rows(E: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return q, s
 
 
-def head_json(res: dict, X: np.ndarray, y: np.ndarray, version: str, backbone_id: str) -> dict:
+def head_json(res: dict, X: np.ndarray, y: np.ndarray, version: str, backbone_id: str, video: dict | None = None) -> dict:
+    """판정 머리 파일. video(영상 머리)가 있으면 'video'에 따로 넣어요(예전 앱은 이 칸을 모르고 사진 머리만 써요)."""
     a = res["anchors"]
     q, s = quantize_rows(np.asarray(X, np.float32)[a])
+    extra = {}
+    if video is not None:
+        extra["video"] = {"w": b64(np.asarray(video["w"], "<f4")), "b": float(video["b"]), "T": float(video["T"]),
+                          "thr": video["thr"], "metrics": video["metrics"]}
     return {
         "format": FORMAT,
         "version": version,
@@ -39,6 +44,7 @@ def head_json(res: dict, X: np.ndarray, y: np.ndarray, version: str, backbone_id
         "thr": res["thr"],
         "anchors": {"n": int(len(a)), "q": b64(q), "s": b64(s.astype("<f4")), "y": b64(np.asarray(y, np.uint8)[a])},
         "metrics": res["metrics"],
+        **extra,
     }
 
 

@@ -23,7 +23,9 @@ class Spec(val input: String, val output: String, val size: Int, val mean: Float
 // thrLow 아래: 'AI 흔적 적어요', thrLow~thrSus: '판단이 어려워요', thrSus~thrAi: 'AI 의심', thrAi 이상: 'AI 같아요'
 class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, val t: Double, val thrLow: Double, val thrSus: Double, val thrAi: Double,
            // 영상용 기준값(한 영상의 장면 여러 개를 모아 판단할 때). 예전 모델에는 없어서 보통 기준값과 같아요.
-           val thrLowV: Double = thrLow, val thrSusV: Double = thrSus, val thrAiV: Double = thrAi) {
+           val thrLowV: Double = thrLow, val thrSusV: Double = thrSus, val thrAiV: Double = thrAi,
+           // 영상 머리: AI 영상 장면으로 따로 배운 판정(예전 모델에는 없어요). 없으면 이 머리(사진 머리)를 써요.
+           val video: Head? = null) {
   // 장면을 여러 개 모았으면(video) 영상용 기준값을 써요.
   fun low(video: Boolean) = if (video) thrLowV else thrLow
   fun sus(video: Boolean) = if (video) thrSusV else thrSus
@@ -67,8 +69,11 @@ class Head(val version: String, val dim: Int, val w: FloatArray, val b: Double, 
       val video = !vs.isNaN() && !va.isNaN() && vs > 0 && vs < va && va < 1
       val vl0 = j.optDouble("thrLowV", Double.NaN)
       val vl = if (video && !vl0.isNaN() && vl0 > 0 && vl0 < vs) vl0 else if (video) min(low, vs * 0.8) else low
-      return if (video) Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai, vl, vs, va)
-      else Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai)
+      // 영상 머리(있을 때만, 같은 크기여야 해요). 이상하면 없는 것으로 봐요.
+      val vj = j.optJSONObject("video")
+      val vh = if (vj != null) (try { parse(vj) } catch (e: Exception) { null })?.takeIf { it.dim == dim } else null
+      return if (video) Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai, vl, vs, va, vh)
+      else Head(j.optString("version"), dim, w, j.optDouble("b", 0.0), t, low, sus, ai, video = vh)
     }
   }
 }

@@ -85,6 +85,22 @@ test('판정 머리: 읽기, 확률, 점수 맞추기, 네이티브 형식', () 
   assert.equal(nv.thrLowV, 0.25);
   const bad = parseHead({ ...json, thr: { sus: 0.6, ai: 0.85, vsus: 0.8, vai: 0.7 } });
   assert.deepEqual(bad.thr, { sus: 0.6, ai: 0.85 });
+  // 영상 머리: 맞으면 읽고 네이티브로 넘겨요. 크기가 다르거나 기준값이 이상하면 없는 것으로 봐요.
+  const vw = new Float32Array(DIM); vw[1] = 3;
+  const withVideo = { ...json, video: { w: f32ToB64(vw), b: -0.2, T: 1.5, thr: { sus: 0.55, ai: 0.8, low: 0.3, vsus: 0.5, vai: 0.7 }, metrics: { auc: 0.97 } } };
+  const hh = parseHead(withVideo);
+  assert.ok(hh.video);
+  assert.equal(hh.video!.thr.vai, 0.7);
+  assert.equal(hh.video!.metrics.auc, 0.97);
+  const nn = toNative(hh);
+  assert.equal(nn.video!.thrAiV, 0.7);
+  assert.equal(nn.video!.w[1], 3);
+  assert.equal(nn.video!.dim, DIM);
+  assert.equal(parseHead({ ...withVideo, video: { ...withVideo.video, w: f32ToB64(new Float32Array(3)) } }).video, undefined);
+  assert.equal(parseHead({ ...withVideo, video: { ...withVideo.video, thr: { sus: 0.9, ai: 0.5 } } }).video, undefined);
+  assert.equal(parseHead(json).video, undefined);
+  // 이 폰에서 배운 차이는 사진 머리에만: 영상 머리는 그대로 넘겨요
+  assert.equal(effective(hh, null).video, hh.video);
 });
 
 test('스스로 배우기: 새 종류의 AI 장면을 배우고, 기준 예시는 계속 맞혀요', () => {

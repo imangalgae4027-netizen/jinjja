@@ -342,6 +342,49 @@ def breakdown(X, y, split, groups, keys, theta_w, b: float, T: float, thr: dict)
     return out
 
 
+def is_video_group(g: str) -> bool:
+    return g.startswith("v:") or g.startswith("holdout:v:")
+
+
+def train_dual(X, y, split, groups, keys, w=None, min_video_train: int = 200):
+    """사진 머리와 영상 머리를 따로 배워요.
+
+    하나의 머리로 사진(OpenFake)과 영상 장면을 함께 배우면, 영상은 좋아져도 사진이 나빠졌어요(AUC 0.947 → 0.875).
+    그래서 사진 머리는 사진 자료로만, 영상 머리는 영상 장면으로만 배워요(익명 기여 자료는 어느 쪽인지 몰라서 둘 다에).
+    돌려주는 것: (사진 결과, 영상 결과 또는 None, 사진 자료 위치, 영상 자료 위치)
+    """
+    X = np.asarray(X)
+    y = np.asarray(y, np.float64)
+    split = np.asarray(split)
+    groups = [str(g) for g in groups]
+    keys = [str(k) for k in keys]
+    w = np.ones(len(y)) if w is None else np.asarray(w, np.float64)
+    vid = np.asarray([is_video_group(g) for g in groups])
+    contrib = np.asarray([g == "contrib" for g in groups])
+    ip = np.flatnonzero(~vid)
+    iv = np.flatnonzero(vid | contrib)
+    res_p = train_head(X[ip], y[ip], split[ip], [groups[i] for i in ip], w[ip])
+    res_v = None
+    if ((split[iv] == "train") & vid[iv]).sum() >= min_video_train:
+        res_v = train_head(X[iv], y[iv], split[iv], [groups[i] for i in iv], w[iv], keys=[keys[i] for i in iv])
+    return res_p, res_v, ip, iv
+
+
+def breakdown_dual(X, y, split, groups, keys, res_p: dict, res_v: dict | None) -> dict:
+    """앱처럼 나눠서 점수를 봐요: 사진은 사진 머리로, 영상은 영상 머리로(없으면 사진 머리로)."""
+    out = {}
+    bp = breakdown(X, y, split, groups, keys, res_p["w"], res_p["b"], res_p["T"], res_p["thr"])
+    if "photo" in bp:
+        out["photo"] = bp["photo"]
+    src = bp
+    if res_v is not None:
+        src = breakdown(X, y, split, groups, keys, res_v["w"], res_v["b"], res_v["T"], res_v["thr"])
+    for k in ("video_frame", "video", "holdout"):
+        if k in src:
+            out[k] = src[k]
+    return out
+
+
 def evaluate_head(head: dict, X, y) -> dict:
     p = sigmoid((np.asarray(X, np.float64) @ np.asarray(head["w"], np.float64) + head["b"]) / head["T"])
     return metrics(np.asarray(y, np.float64), p, head["thr"])
@@ -369,6 +412,9 @@ def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller
     if new["tpr_ai"] < old["tpr_ai"] - 0.02:
         return False, f"AI를 잡아내는 비율이 줄었어요: {old['tpr_ai']} → {new['tpr_ai']}"
     better = new["auc"] > old["auc"] + 0.001 or new["tpr_ai"] > old["tpr_ai"] + 0.01
+    ov, nv = (old_parts or {}).get("video"), (new_parts or {}).get("video")
+    if ov and nv and (nv["auc"] > ov["auc"] + 0.005 or nv["tpr_ai"] > ov["tpr_ai"] + 0.02):
+        better = True  # 영상 점수가 좋아졌어요(사진은 위에서 떨어지지 않았는지 봤어요)
     if not better and smaller:
         return True, f"점수는 그대로이고 모델 크기가 줄었어요({smaller})."
     if not better and upgrade:

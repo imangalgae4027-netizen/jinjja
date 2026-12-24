@@ -496,23 +496,30 @@ class ScreenWatchService : AccessibilityService() {
     val took = SystemClock.elapsedRealtime() - t0
     inferMs = if (inferMs == 0L) took else (inferMs * 3 + took) / 4
     lastInferAt = now
-    val p = head.prob(e)
+    val vh = head.video ?: head // 영상 머리(AI 영상으로 따로 배운 판정). 예전 모델이면 사진 머리
+    val pPhoto = head.prob(e)
+    val pVideo = vh.prob(e)
     scans++
     if (newScene) {
       sceneLogits.clear()
       sceneId++
     }
-    // 장면마다의 점수를 로짓(log-odds)으로 모아 평균을 내요. 한 장면만 이상한 경우에 덜 흔들려요.
-    sceneLogits.add(logit(p))
+    // 장면마다의 영상 머리 점수를 로짓(log-odds)으로 모아 평균을 내요. 한 장면만 이상한 경우에 덜 흔들려요.
+    sceneLogits.add(logit(pVideo))
     while (sceneLogits.size > 6) sceneLogits.removeAt(0)
     val pScene = sigmoid(sceneLogits.average())
     val n = sceneLogits.size
+    // 어떤 머리로 판단할까: 장면이 2개 이상(움직이는 영상)이면 영상 머리 + 영상 기준값,
+    // 첫 장면은 화면을 가득 채운 쇼츠·릴스면 영상 머리, 화면 일부(피드 속 사진일 수 있어요)면 사진 머리.
+    val clip = n >= 2
+    val judge = if (clip || found.kind == Region.FULL) vh else head
+    val p = if (clip) pScene else if (judge === vh) pVideo else pPhoto
     val shownAt = System.currentTimeMillis()
     if (n == 1 && sceneAt > 0) {
       val ms = shownAt - sceneAt
       sceneMs = if (sceneMs == 0L) ms else (sceneMs * 3 + ms) / 4
     }
-    showScene(pScene, n, head, now)
+    showScene(p, clip, judge, now)
     var labels = emptyList<String>()
     var flags = emptyList<String>()
     // 화면 글자 읽기(플랫폼 'AI 정보' 표시, 생성기 워터마크, 돈 얘기)는 새 영상의 첫 장면에서, 너무 자주는 하지 않아요.
@@ -534,7 +541,7 @@ class ScreenWatchService : AccessibilityService() {
       if (labels.isNotEmpty()) {
         labelUntil = now + 120_000L // 같은 영상이 이어지는 동안(새 영상이 뜨면 지워요)
         labelText = if (marks.isNotEmpty()) "AI 워터마크 · ${marks[0]}" else "AI 표시 있어요"
-        showScene(pScene, n, head, now)
+        showScene(p, clip, judge, now)
       }
     }
     if (labels.isNotEmpty()) {
@@ -544,14 +551,14 @@ class ScreenWatchService : AccessibilityService() {
         .put("app", app ?: "").put("key", "plat:" + java.lang.Long.toHexString(hash)).toString())
       emit("onLearn", mapOf("src" to "platform"))
     }
-    try { decide(app ?: "", pScene, n, labels, flags, e, bmp, head) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
+    try { decide(app ?: "", p, n, clip, labels, flags, e, bmp, judge) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
     saveState()
     return pace()
   }
 
-  // n: 이 영상에서 모은 장면 수. 2개 이상이면 영상용 기준값으로 판단해요(장면 하나는 사진처럼).
-  private fun showScene(pScene: Double, n: Int, head: Head, now: Long) {
-    val v = n >= 2
+  // clip: 이 영상의 장면 여러 개를 모은 점수인지(그러면 영상용 기준값으로 판단해요). head: 판단에 쓰는 머리(사진·영상)
+  private fun showScene(pScene: Double, clip: Boolean, head: Head, now: Long) {
+    val v = clip
     when {
       labelText.isNotEmpty() && now < labelUntil -> show(Badge.AI, labelText)
       pScene >= head.ai(v) -> show(Badge.AI, "AI 같아요 · ${head.score(pScene, v)}점")
@@ -605,12 +612,12 @@ class ScreenWatchService : AccessibilityService() {
   private fun burstGap(): Long = max(1_000L, inferMs * 3 / 2)
   private fun recheck(): Long = max(cfg.recheckMs, inferMs * 8)
 
-  private fun decide(app: String, p: Double, frames: Int, labels: List<String>, flags: List<String>, e: FloatArray, bmp: Bitmap, head: Head) {
+  private fun decide(app: String, p: Double, frames: Int, clip: Boolean, labels: List<String>, flags: List<String>, e: FloatArray, bmp: Bitmap, head: Head) {
     val now = System.currentTimeMillis()
     val danger = cfg.scamDanger(flags)
     // 알림: AI 표시·워터마크가 있거나, 한 영상의 장면 여러 개(consecutive개 이상)를 모은 점수가 'AI 같아요'일 때.
     // 돈 얘기(위험 문구)가 함께 나오면 'AI 의심'에서도 알려요. 같은 영상으로는 한 번만 알려요.
-    val v = frames >= 2
+    val v = clip
     val strong = frames >= cfg.consecutive && p >= head.ai(v)
     val fire = labels.isNotEmpty() || strong || (p >= head.sus(v) && danger)
     if (!fire || alertedScene == sceneId || now - lastAlertAt < cfg.cooldownMs) return

@@ -558,3 +558,46 @@ class VideoThresholds(unittest.TestCase):
         self.assertEqual(train.video_thr({"sus": 0.6, "ai": 0.9, **t})["ai"], t["vai"])
         self.assertEqual(train.video_thr({"sus": 0.6, "ai": 0.9})["ai"], 0.9)
         self.assertEqual(train.video_thresholds(p[:30], y[:30], g[:30], k[:30]), {})
+
+
+class DualHead(unittest.TestCase):
+    """사진 머리와 영상 머리를 따로: 영상 단서와 사진 단서가 다를 때 둘 다 잘 맞혀요."""
+
+    def test_train_writes_video_head_and_routes(self):
+        import types
+
+        rng = np.random.default_rng(7)
+        D = 8
+        rows = []
+        for i in range(900):  # 사진: 0번 축이 단서
+            yy = i % 2
+            e = rng.normal(0, 1, D); e[0] += 2.0 if yy else -2.0
+            rows.append((e, yy, "photo", f"p:{i}"))
+        for c in range(450):  # 영상: 1번 축이 단서(사진 단서는 반대 방향으로 섞여요)
+            yy = c % 2
+            for f in range(2):
+                e = rng.normal(0, 1, D); e[1] += 2.0 if yy else -2.0; e[0] += -1.0 if yy else 1.0
+                rows.append((e, yy, "v:gen" if yy else "v:cam", f"v:{c}#{f}"))
+        X = np.stack([r[0] for r in rows]).astype(np.float32)
+        X /= np.linalg.norm(X, axis=1, keepdims=True)
+        from jinjja_learn import data
+        keys = [r[3] for r in rows]
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            np.savez_compressed(tmp / "e.npz", X=X, y=np.asarray([r[1] for r in rows], np.int8),
+                                split=np.asarray([data.split_of(k) for k in keys]), group=np.asarray([r[2] for r in rows]),
+                                key=np.asarray(keys), backbone="t@1")
+            (tmp / "b.json").write_text(json.dumps({"id": "t@1", "name": "t", "path": "x", "sha256": "0", "bytes": 1, "input": "i",
+                                                    "output": "o", "size": 8, "mean": [0, 0, 0], "std": [1, 1, 1], "dim": D}))
+            cli.cmd_train(types.SimpleNamespace(embeds=str(tmp / "e.npz"), backbone=str(tmp / "b.json"), contrib=None,
+                                                out=str(tmp / "h"), version="v1"))
+            hj = json.loads((tmp / "h" / "head.json").read_text())
+            rep = json.loads((tmp / "h" / "report.json").read_text())
+            self.assertIn("video", hj)
+            self.assertIn("vai", hj["video"]["thr"])
+            self.assertIn("video_head", rep)
+            self.assertGreater(rep["parts"]["photo"]["auc"], 0.9)
+            self.assertGreater(rep["parts"]["video"]["auc"], 0.9)  # 영상 머리라서 영상도 잘 맞혀요
+            self.assertNotIn("v:gen", rep["groups"])  # 사진 머리 보고서에는 영상이 없어요
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

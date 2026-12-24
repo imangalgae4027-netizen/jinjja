@@ -22,6 +22,8 @@ export async function analyzeShots(
   signal?: AbortSignal,
 ): Promise<Analysis> {
   const head = getModelState().ready ? currentHead() : null;
+  // 영상은 영상 머리(AI 영상으로 따로 배운 판정)로, 사진은 사진 머리로 봐요. 영상 머리가 없는 예전 모델은 사진 머리로.
+  const judge = head && kind === 'video' && head.video ? { ...head.video, version: head.version } : head;
   const scores: ShotScore[] = [];
   const embeds: Analysis['embeds'] = [];
   let engineError = '';
@@ -32,7 +34,7 @@ export async function analyzeShots(
     if (head && Native) {
       try {
         const e = l2norm(await Native.embed(s.uri, s.rect ? [s.rect.x, s.rect.y, s.rect.w, s.rect.h] : null));
-        p = prob(head, e);
+        p = prob(judge ?? head, e);
         embeds.push({ e, p, t: s.t, tile: s.tile });
       } catch (e) {
         p = null;
@@ -62,7 +64,7 @@ export async function analyzeShots(
       } catch { /* 글자를 못 읽어도 계속해요 */ }
     }
   }
-  const ai = aggregate({ kind, shots: scores, thr: head?.thr ?? { sus: 0.6, ai: 0.85 }, lines, model: !!head && embeds.length > 0, modelVersion: head?.version ?? '' });
+  const ai = aggregate({ kind, shots: scores, thr: judge?.thr ?? { sus: 0.6, ai: 0.85 }, lines, model: !!head && embeds.length > 0, modelVersion: head?.version ?? '' });
   return { ai, embeds, engineError: embeds.length ? undefined : engineError || undefined };
 }
 

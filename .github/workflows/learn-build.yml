@@ -28,11 +28,16 @@ on:
         description: '백본 계산을 정수로 바꿔 휴대폰에서 2~3배 빠르게(가중치는 그대로, 결과가 원래와 거의 같을 때만)'
         default: true
         type: boolean
+      embeds_run:
+        description: '요약값을 다시 만들지 않고 이전 실행의 것(learn-work)을 쓰기: 그 실행 번호. 비우면 새로 만들어요'
+        required: false
+        default: ''
   schedule:
     - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: learn
@@ -49,6 +54,7 @@ jobs:
       MODE: ${{ inputs.mode || 'refresh' }}
       DRY: ${{ inputs.dry && '1' || '' }}
       ACCEL: ${{ (inputs.accel || github.event_name == 'schedule') && '1' || '' }}
+      EMBEDS_RUN: ${{ inputs.embeds_run || '' }}
       GH_TOKEN: ${{ github.token }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
@@ -79,6 +85,7 @@ jobs:
           json.dump(d, open('datasets.json', 'w'), ensure_ascii=False, indent=1)
           EOF
       - name: 백본 준비
+        if: env.EMBEDS_RUN == ''
         env:
           CANDIDATES: ${{ inputs.candidates || 'clip-b32,clip-b16' }}
         run: |
@@ -99,16 +106,42 @@ jobs:
           fi
           ls -la work/backbones
       - name: 익명 기여 자료 받기 (refresh일 때, 이번 학습에만 써요)
-        if: env.SKIP != '1' && env.MODE == 'refresh' && vars.LEARN_URL != ''
+        if: env.SKIP != '1' && env.MODE == 'refresh' && env.EMBEDS_RUN == '' && vars.LEARN_URL != ''
         env:
           LEARN_URL: ${{ vars.LEARN_URL }}
           EXPORT_TOKEN: ${{ secrets.LEARN_EXPORT_TOKEN }}
         run: python -m jinjja_learn.cli contrib --url "$LEARN_URL" --token "$EXPORT_TOKEN" --backbone work/backbones/current.json --store work/contrib.npz
+      - name: 이전 실행의 요약값 받기 (embeds_run을 줬을 때)
+        if: env.EMBEDS_RUN != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: learn-work
+          path: learn/work
+          run-id: ${{ inputs.embeds_run }}
+          github-token: ${{ github.token }}
+      - name: 지금 모델 받기 (embeds_run을 줬을 때, 비교용)
+        if: env.EMBEDS_RUN != ''
+        run: |
+          mkdir -p current
+          gh release download --pattern manifest.json --pattern head.json --dir current --clobber || echo "아직 배포된 모델이 없어요."
+          ls -la work work/backbones work/embeds
       - name: 요약값 만들기 (자료를 한 번 받아 후보 모두에 넣어요)
-        if: env.SKIP != '1'
+        if: env.SKIP != '1' && env.EMBEDS_RUN == ''
         run: |
           SPECS=$(ls work/backbones/*.json | paste -sd, -)
           python -m jinjja_learn.cli embed --backbone "$SPECS" --sources datasets.json --out work/embeds --threads 4
+      - name: 요약값 보관 (다음 실행이 다시 만들지 않게, 14일)
+        if: env.SKIP != '1' && env.EMBEDS_RUN == '' && env.DRY != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: learn-work
+          path: |
+            learn/work/embeds/
+            learn/work/backbones/*.json
+            learn/work/backbones/*.acc4.onnx
+            learn/work/backbones/*.int8w.onnx
+          retention-days: 14
+          if-no-files-found: warn
       - name: 학습과 고르기
         if: env.SKIP != '1'
         run: |

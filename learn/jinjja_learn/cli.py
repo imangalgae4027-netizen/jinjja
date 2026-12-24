@@ -164,19 +164,25 @@ def cmd_train(a):
         split = np.concatenate([split, np.asarray(["train"] * len(yc))])  # 기여 자료는 학습에만, 시험에는 절대 안 써요
         group = group + ["contrib"] * len(yc)
         w = np.concatenate([w, wc * CONTRIB_SCALE])
-    keys = [str(k) for k in z["key"]] + ["contrib"] * len(yc)
-    res = train.train_head(X, y, split, group, w, keys=keys)
+    keys = [str(k) for k in z["key"]] + [f"contrib:{i}" for i in range(len(yc))]
+    # 사진 머리(사진 자료)와 영상 머리(영상 장면)를 따로 배워요. 영상 자료가 없으면 사진 머리 하나예요(예전과 같아요).
+    res, res_v, ip, iv = train.train_dual(X, y, split, group, keys, w)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     version = a.version or pack.version_now()
-    hj = pack.head_json(res, X, y, version, spec["id"])
+    hj = pack.head_json(res, X[ip], y[ip], version, spec["id"], video=res_v)
     (out / "head.json").write_text(json.dumps(hj, separators=(",", ":")))
-    parts = train.breakdown(X, y, split, group, keys, res["w"], res["b"], res["T"], res["thr"])
+    parts = train.breakdown_dual(X, y, split, group, keys, res, res_v)
     report = {"backbone": spec, "metrics": res["metrics"], "thr": res["thr"], "T": res["T"], "lam": res["lam"],
               "groups": res["groups"], "parts": parts, "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
+    if res_v is not None:
+        report["video_head"] = {"metrics": res_v["metrics"], "thr": res_v["thr"], "T": res_v["T"], "lam": res_v["lam"], "groups": res_v["groups"]}
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     m = res["metrics"]
-    print(f"[학습] {spec['id']} AUC {m['auc']} 정확도 {m['acc']} 답한 것 정확도 {m.get('decisive_acc')} (답한 비율 {m.get('coverage')}) 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
+    print(f"[학습] {spec['id']} 사진 머리: AUC {m['auc']} 정확도 {m['acc']} 답한 것 정확도 {m.get('decisive_acc')} (답한 비율 {m.get('coverage')}) 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
+    if res_v is not None:
+        mv = res_v["metrics"]
+        print(f"[학습] {spec['id']} 영상 머리: AUC {mv['auc']} 답한 것 정확도 {mv.get('decisive_acc')} (답한 비율 {mv.get('coverage')}) 기준 {res_v['thr']}")
     for name, label in (("photo", "사진"), ("video_frame", "영상 장면 하나"), ("video", "영상(장면 모아서)")):
         if name in parts:
             q = parts[name]
@@ -221,6 +227,9 @@ def cmd_publish(a):
         if old_backbone["id"] in (spec["id"], spec.get("compatible_with")) and a.embeds:
             z = np.load(a.embeds, allow_pickle=False)
             te = z["split"].astype(str) == "test"
+            if report.get("video_head"):
+                # 새 모델의 기본 점수는 사진 머리의 사진 시험 점수예요. 지금 모델도 같은 사진 시험 자료로 재요(영상은 아래 parts로 따로 비교).
+                te = te & ~np.asarray([train.is_video_group(str(g)) for g in z["group"]])
             old_m = train.evaluate_head(old_head, z["X"][te], z["y"][te])
             # 같은 시험 자료를 사진·영상으로 나눠서도 지금 모델과 비교해요
             old_parts = train.breakdown(z["X"], z["y"].astype(np.float64), z["split"].astype(str), [str(g) for g in z["group"]],
@@ -249,6 +258,12 @@ def cmd_publish(a):
         upgrade = "AI 계산이 빨라졌어요(가중치는 그대로, 계산을 정수로)."
     if chk and old_backbone is not None and not check.valid(old_check, old_backbone.get("dim", 0)):
         upgrade = " ".join(x for x in (upgrade, "휴대폰이 AI 계산을 스스로 점검할 자료를 더했어요.") if x)
+    if cur and (cur / "head.json").exists() and report.get("video_head"):
+        try:
+            if "video" not in json.loads((cur / "head.json").read_text()):
+                upgrade = " ".join(x for x in (upgrade, "영상 머리를 따로 더했어요(AI 영상을 따로 배운 판정).") if x)
+        except Exception:
+            pass
     if cur and (cur / "head.json").exists() and "vai" in report.get("thr", {}):
         try:
             if "vai" not in json.loads((cur / "head.json").read_text()).get("thr", {}):

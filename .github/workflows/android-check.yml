@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: '가상 폰 하나만 시험(예: android-13). 비우면 전부'
+        description: '시험할 가상 폰만(쉼표로, 예: android-7,android-11). 비우면 전부'
         required: false
         default: ''
 
@@ -100,6 +100,7 @@ jobs:
       matrix:
         include:
           - { name: android-7, api: 24, img: google_apis }
+          - { name: android-8, api: 26, img: google_apis }
           - { name: android-9, api: 28, img: google_apis }
           - { name: android-11, api: 30, img: google_apis }
           - { name: android-13, api: 33, img: google_apis }
@@ -107,14 +108,14 @@ jobs:
           - { name: android-16, api: 36, img: google_apis }
     steps:
       - uses: actions/checkout@v5
-        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
+        if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
       - uses: actions/download-artifact@v4
-        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
+        if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         with:
           name: build
           path: check
       - name: 가상 폰 준비 (KVM)
-        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
+        if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -128,7 +129,7 @@ jobs:
           echo "AVD 설정: $CFG"
           printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CFG"
       - name: AI 모델 파일 받기 (최신 릴리스)
-        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
+        if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |
           mkdir -p model && cd model
           curl -fsSL --retry 3 "$EXPO_PUBLIC_MODEL_URL" -o manifest.json
@@ -145,18 +146,20 @@ jobs:
           curl -fsSL --retry 3 "$(sed -n 2p urls.txt)" -o global-head.json
           ls -la
       - name: 가상 폰 켜고 점검
-        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
+        if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores 2 > /tmp/emu.txt 2>&1 &
-          ADB="$ANDROID_HOME/platform-tools/adb"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb wait-for-device
-          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 5; done
-          adb shell getprop sys.boot_completed
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # 가상 폰이 켜지지 않으면 기다리지 않고 기록을 남기고 끝내요.
+          if ! timeout 420 adb wait-for-device; then echo "가상 폰이 켜지지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
+          booted=0
+          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { booted=1; break; }; sleep 5; done
+          if [ "$booted" != 1 ]; then echo "가상 폰 부팅이 끝나지 않았어요"; tail -60 /tmp/emu.txt; exit 1; fi
           sleep 20
-          bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
+          timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
-      - if: ${{ always() && (inputs.only == '' || inputs.only == matrix.name) }}
+      - if: ${{ always() && (inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name))) }}
         uses: actions/upload-artifact@v4
         with:
           name: emulator-${{ matrix.name }}

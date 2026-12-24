@@ -10,17 +10,17 @@ PKG=io.github.imangalgae4027netizen.jinjja
 D=/data/data/$PKG/files/jinjja
 mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*"; echo "$*" >> "$OUT/summary.txt"; }
-sh_() { adb shell "$@" 2>/dev/null | tr -d '\r'; }
+sh_() { timeout 90 adb shell "$@" 2>/dev/null | tr -d '\r'; }
 problems=0
 
-adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
+timeout 60 adb root >/dev/null 2>&1; sleep 4; timeout 120 adb wait-for-device
 SDK=$(sh_ getprop ro.build.version.sdk)
 log "기기: 안드로이드 SDK $SDK · 페이지 크기 $(sh_ getconf PAGE_SIZE) · CPU $(sh_ getprop ro.product.cpu.abi)"
 # 화면이 꺼지거나 잠기면 항상 살펴보기가 쉬어요. 켜 두고 잠금을 풀어요.
 sh_ settings put system screen_off_timeout 1800000 >/dev/null; sh_ svc power stayon true >/dev/null
 sh_ input keyevent KEYCODE_WAKEUP >/dev/null; sh_ wm dismiss-keyguard >/dev/null; sh_ input keyevent 82 >/dev/null
 
-if ! adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; then log "설치 실패: $(tail -1 "$OUT/install.txt")"; exit 1; fi
+if ! timeout 300 adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; then log "설치 실패: $(tail -1 "$OUT/install.txt")"; exit 1; fi
 log "설치 성공"
 adb logcat -c
 

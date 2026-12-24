@@ -118,8 +118,10 @@ npx eas-cli@latest build -p ios                          # 애플 개발자 계�
    - 느린 휴대폰에서 엔진이 너무 오래 걸려 끝낸 것은 '멈춤'으로 따로 세요. 계산 방식은 그대로 두고 더 오래 기다려요(최대 3배).
 
 ### 안드로이드 점검 (GitHub Actions, 무료)
-- Actions → **안드로이드 점검** → Run workflow: EAS와 같은 방식으로 진짜 APK를 만들고, 예전 안드로이드 호환(lint NewApi)과 16KB 페이지 폰 호환(ELF·zip 정렬)을 검사한 뒤, 안드로이드 7·9·11·13·15(16KB)·16 가상 폰에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록까지 해 봐요(`app/scripts/emulator-check.sh`).
-- 가상 폰은 x86_64라서 ARM 칩 전용 문제는 잡지 못해요. 실제 휴대폰의 '원인 보내기'와 함께 봐요.
+- Actions → **안드로이드 점검** → Run workflow: EAS와 같은 방식으로 진짜 APK를 만들고, 예전 안드로이드 호환(lint NewApi)과 16KB 페이지 폰 호환(ELF·zip 정렬)을 검사한 뒤, 안드로이드 7.0·7.1·8·9·11·13·15(16KB)·16 가상 폰에서 설치 → AI 엔진 점검(정해진 무늬 계산, 글자 읽기, 사진 열기) → 항상 살펴보기 점검 → 꺼짐 기록까지 해 봐요(`app/scripts/emulator-check.sh`).
+- 일부만 다시 시험: `only`에 이름(예: `android-7,android-11`), 빌드를 다시 쓰려면 `build_run`에 이전 실행 번호.
+- 가상 폰은 x86라서 ARM 칩 전용 문제는 잡지 못해요. 실제 휴대폰의 '원인 보내기'와 함께 봐요.
+- 앱은 release 빌드에서 코드 줄이기(R8)가 켜져 있어요. ONNX Runtime과 ML Kit은 이름으로 찾는 코드가 있어서 `app/modules/jinjja-native/android/proguard-rules.pro`로 지켜요(빼면 AI 계산 첫 순간 꺼지거나 글자를 못 읽어요).
 - 휴대폰용 APK에는 ARM 칩(arm64-v8a, armeabi-v7a)만 넣어요(`app/plugins/withArchitectures.js`). 안드로이드 휴대폰·태블릿은 사실상 모두 ARM이고, APK 크기가 절반쯤으로 줄어요. 점검용 빌드는 x86_64도 넣어요.
 3. 알림의 **AI 맞아요 / 아니에요**나 결과 화면의 **AI로 만든 거예요 / 직접 찍은 거예요**를 누르면 그 폰의 AI가 배워요. 확실할 때만 눌러 주세요.
 

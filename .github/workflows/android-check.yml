@@ -7,6 +7,11 @@ name: 안드로이드 점검
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: '가상 폰 하나만 시험(예: android-13). 비우면 전부'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -38,6 +43,12 @@ jobs:
       - name: APK 만들기 (release, 4가지 CPU)
         working-directory: app/android
         run: ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64,x86
+      - name: 들어간 라이브러리 버전
+        working-directory: app/android
+        continue-on-error: true
+        run: |
+          P=$(./gradlew -q projects 2>/dev/null | grep -o "':[^']*jinjja[^']*'" | head -1 | tr -d "'")
+          ./gradlew -q --no-daemon "$P:dependencies" --configuration releaseRuntimeClasspath 2>/dev/null | grep -E "onnxruntime|mlkit|text-recognition" | head -20
       - name: 예전 안드로이드 호환 검사 (lint NewApi)
         working-directory: app/android
         continue-on-error: true
@@ -96,11 +107,14 @@ jobs:
           - { name: android-16, api: 36, img: google_apis }
     steps:
       - uses: actions/checkout@v5
+        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
         with:
           name: build
           path: check
       - name: 가상 폰 준비 (KVM)
+        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -114,6 +128,7 @@ jobs:
           echo "AVD 설정: $CFG"
           printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CFG"
       - name: AI 모델 파일 받기 (최신 릴리스)
+        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
         run: |
           mkdir -p model && cd model
           curl -fsSL --retry 3 "$EXPO_PUBLIC_MODEL_URL" -o manifest.json
@@ -130,6 +145,7 @@ jobs:
           curl -fsSL --retry 3 "$(sed -n 2p urls.txt)" -o global-head.json
           ls -la
       - name: 가상 폰 켜고 점검
+        if: ${{ inputs.only == '' || inputs.only == matrix.name }}
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores 2 > /tmp/emu.txt 2>&1 &
           ADB="$ANDROID_HOME/platform-tools/adb"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -140,7 +156,7 @@ jobs:
           bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
-      - if: always()
+      - if: ${{ always() && (inputs.only == '' || inputs.only == matrix.name) }}
         uses: actions/upload-artifact@v4
         with:
           name: emulator-${{ matrix.name }}

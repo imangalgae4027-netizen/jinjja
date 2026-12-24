@@ -82,5 +82,10 @@ else
   log "꺼짐 기록: 없음"
 fi
 log "엔진 상태: $(cat "$OUT/engine.json" | head -c 300)"
+# 결과 파일을 못 받아 볼 때를 위해, 꺼진 곳과 엔진 기록을 실행 기록에도 남겨요.
+echo "==== 엔진·살펴보기 기록"; cat "$OUT/engine-log.txt" 2>/dev/null | tail -40
+echo "==== 꺼진 곳(logcat)"; [ -f "$OUT/crash.txt" ] && head -150 "$OUT/crash.txt"
+T=$(sh_ "ls -t /data/tombstones/ 2>/dev/null" | grep -v '\.pb$' | head -1)
+if [ -n "$T" ]; then echo "==== tombstone $T"; sh_ "cat /data/tombstones/$T" | head -90 | tee "$OUT/tombstone.txt"; fi
 [ "$problems" -eq 0 ] && log "결과: 통과" || log "결과: 문제 ${problems}개"
 exit "$problems"

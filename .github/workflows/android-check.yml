@@ -99,15 +99,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: android-7, api: 24, img: google_apis }
-          - { name: android-7-aosp, api: 24, img: default }
-          - { name: android-7.1, api: 25, img: google_apis }
-          - { name: android-8, api: 26, img: google_apis }
-          - { name: android-9, api: 28, img: google_apis }
-          - { name: android-11, api: 30, img: google_apis }
-          - { name: android-13, api: 33, img: google_apis }
-          - { name: android-15-16kb, api: 35, img: google_apis_ps16k }
-          - { name: android-16, api: 36, img: google_apis }
+          # 안드로이드 7.x 가상 폰은 메모리 4GB로는 부팅이 끝나지 않아서 2GB로 시험해요(그 시절 휴대폰도 2~3GB였어요).
+          - { name: android-7, api: 24, img: google_apis, arch: x86_64, ram: 2048 }
+          - { name: android-7-x86, api: 24, img: google_apis, arch: x86, ram: 2048 }
+          - { name: android-7.1, api: 25, img: google_apis, arch: x86_64, ram: 2048 }
+          - { name: android-8, api: 26, img: google_apis, arch: x86_64, ram: 4096 }
+          - { name: android-9, api: 28, img: google_apis, arch: x86_64, ram: 4096 }
+          - { name: android-11, api: 30, img: google_apis, arch: x86_64, ram: 4096 }
+          - { name: android-13, api: 33, img: google_apis, arch: x86_64, ram: 4096 }
+          - { name: android-15-16kb, api: 35, img: google_apis_ps16k, arch: x86_64, ram: 4096 }
+          - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096 }
     steps:
       - uses: actions/checkout@v5
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
@@ -122,14 +123,14 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          IMG="system-images;android-${{ matrix.api }};${{ matrix.img }};x86_64"
+          IMG="system-images;android-${{ matrix.api }};${{ matrix.img }};${{ matrix.arch }}"
           yes | "$SM" --licenses >/dev/null || true
           "$SM" --install emulator platform-tools "$IMG" > /tmp/sdk.txt 2>&1 || { tail -20 /tmp/sdk.txt; exit 1; }
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMG" -d pixel_5 --force
           CFG=$(find "$ANDROID_AVD_HOME" ~/.android ~/.config 2>/dev/null -path '*t.avd/config.ini' | head -1)
           echo "AVD 설정: $CFG"
-          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CFG"
+          printf 'hw.ramSize=${{ matrix.ram }}\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$CFG"
       - name: AI 모델 파일 받기 (최신 릴리스)
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
         run: |
@@ -164,14 +165,16 @@ jobs:
           if [ "$booted" != 1 ]; then
             echo "가상 폰 부팅이 끝나지 않았어요 ($((SECONDS - start))초)"
             adb devices
-            timeout 20 adb shell getprop 2>&1 | grep -E "boot|init.svc.(zygote|bootanim|surfaceflinger|servicemanager)" | head -20
+            src=0; timeout 20 adb shell getprop > /tmp/props.txt 2>&1 || src=$?
+            echo "adb shell 결과 코드: $src ($(wc -l < /tmp/props.txt)줄)"
+            grep -E "boot|init.svc.(zygote|bootanim|surfaceflinger|servicemanager)" /tmp/props.txt | head -20
             echo "---- 가상 폰 기록(logcat 끝부분)"; timeout 30 adb logcat -d -t 120 2>&1 | tail -120
             echo "---- 에뮬레이터 기록"; tail -60 /tmp/emu.txt
             exit 1
           fi
           echo "부팅까지 $((SECONDS - start))초"
           sleep 20
-          timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
+          rc=0; timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model || rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - if: ${{ always() && (inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name))) }}

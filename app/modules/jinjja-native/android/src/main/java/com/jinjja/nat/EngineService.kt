@@ -39,6 +39,11 @@ class EngineService : Service() {
     try { Diag.install(this, "engine") } catch (e: Throwable) {}
     // 지난번 엔진이 일하다 꺼졌는지 보고, 그랬다면 다른 방식을 골라 둬요.
     try { Guard.recover(this) } catch (e: Throwable) {}
+    try {
+      val g = Guard.state(this)
+      Log.i(TAG, "start pid=${Process.myPid()} sdk=${android.os.Build.VERSION.SDK_INT} cfg=${g.optInt("cfg")} broken=${g.optBoolean("broken")} hangs=${g.optInt("hangs")}")
+    } catch (e: Throwable) {
+    }
     // 글자 읽기(ML Kit)는 보통 앱 화면 프로세스에서만 저절로 준비돼요. 이 프로세스에서도 준비해요.
     try { com.google.mlkit.common.MlKit.initialize(this) } catch (e: Throwable) {}
     val t = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "jinjja-engine-idle").apply { setDaemon(true) } }
@@ -87,6 +92,8 @@ class EngineService : Service() {
       val st = Guard.state(this)
       if (st.optBoolean("broken", false)) throw Fail(Engine.E_BROKEN, "이 휴대폰에서 AI 엔진이 여러 번 멈춰서 쉬고 있어요.")
       val cfg = st.optInt("cfg", 0).coerceIn(0, Guard.MAX_CFG)
+      val loaded = Detector.ready()
+      val t0 = SystemClock.elapsedRealtime()
       var step = "load"
       val ok = try {
         Detector.ensure(dir, cfg) { s ->
@@ -96,7 +103,11 @@ class EngineService : Service() {
       } finally {
         Guard.end(this)
       }
-      if (ok) return cfg
+      if (ok) {
+        if (!loaded) Log.i(TAG, "model ready cfg=$cfg in ${SystemClock.elapsedRealtime() - t0}ms")
+        return cfg
+      }
+      Log.w(TAG, "model not ready cfg=$cfg step=$step: ${Detector.lastError}")
       if (Detector.check(dir) <= 0) throw Fail(Engine.E_NO_MODEL, "AI 모델이 아직 없어요.")
       // 꺼지지는 않았지만 실패했어요(예: 자체 점검에서 계산이 이상함). 다음 방식으로 바꿔서 다시 해 봐요.
       Guard.fail(this, step, Detector.lastError)

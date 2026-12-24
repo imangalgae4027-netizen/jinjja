@@ -55,6 +55,9 @@ public final class JinjjaNativeModule: Module {
       ["broken": false, "ocrOff": false, "cfg": 0, "fails": 0, "last": ""]
     }
     AsyncFunction("resetEngine") { () -> Bool in true }
+    AsyncFunction("checkEngine") { () -> [String: Any] in
+      ["ok": false, "ms": 0, "cos": -1, "error": "ios", "cfg": 0]
+    }
     Function("readAlerts") { () -> String in "" }
     Function("takeQueue") { () -> String in "" }
     AsyncFunction("feedback") { (id: String, y: Int) -> Bool in false }

@@ -4,7 +4,7 @@ import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 // running: 지금 돌고 있어요, enabled: 휴대폰 설정(접근성)에서 켜져 있어요
 // enabled인데 running이 아니면: 켜는 중이거나, 앱이 멈춘 뒤 안드로이드가 살펴보기를 멈춰 둔 거예요.
-export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number; model?: string };
+export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number; model?: string; engine?: string };
 
 export type InstallInfo = { installer: string; sideloaded: boolean; sdk: number; device: string };
 
@@ -34,6 +34,7 @@ export interface JinjjaNativeModule {
   problems?(since: number): string;
   engineState?(): EngineState;
   resetEngine?(): Promise<boolean>;
+  checkEngine?(): Promise<{ ok: boolean; ms: number; cos: number; error: string; cfg: number }>;
   readAlerts(): string;
   takeQueue(): string;
   feedback(id: string, y: number): Promise<boolean>;

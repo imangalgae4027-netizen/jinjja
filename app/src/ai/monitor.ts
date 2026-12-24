@@ -4,6 +4,7 @@
 // 한 번 켜 두면 잠금을 풀어도, 휴대폰을 다시 켜도 계속 살펴봐요. 살펴보기는 앱과 다른 프로세스에서 돌아요.
 import { PermissionsAndroid, Platform } from 'react-native';
 import { Native, type EngineState, type InstallInfo, type MonitorState } from '../../modules/jinjja-native';
+import { engineCheckLine, lastEngineCheck } from './engine';
 import { rulesForNative } from '../core/scam';
 import { jsErrorsSince } from './errors';
 import { syncFromMonitor, syncHead } from './learn';
@@ -176,6 +177,8 @@ export function problemText(list: Problem[], extra = ''): string {
     `진짜일까 오류 보고 (${new Date().toISOString()})`,
     i ? `기기: ${i.device}, 안드로이드 SDK ${i.sdk}, 설치: ${i.installer || '알 수 없음'}` : '',
     e ? `AI 엔진: 방식 ${e.cfg}, 멈춤 ${e.fails}번${e.broken ? ', 쉬는 중' : ''}${e.ocrOff ? ', 글자 읽기 끔' : ''}${e.last ? `\n마지막: ${e.last.slice(0, 400)}` : ''}` : '',
+    engineCheckLine(lastEngineCheck()),
+    (() => { const m = monitorState(); return [m.engine ? `살펴보기 엔진 점검: ${m.engine}` : '', m.model ? `살펴보기 마지막 문제: ${m.model}` : ''].filter(Boolean).join('\n'); })(),
   ];
   const body = list.map(x => {
     const mem = x.rssKb ? ` · 메모리 ${Math.round(x.rssKb / 1024)}MB` : '';

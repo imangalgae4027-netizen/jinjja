@@ -1,0 +1,141 @@
+# 안드로이드 점검: 진짜 안드로이드 빌드를 만들고, 여러 안드로이드 버전의 가상 폰(에뮬레이터)에서 돌려 봐요. (무료)
+#  - 빌드: EAS와 같은 방식(expo prebuild → gradle)으로 4가지 CPU(arm64, arm32, x86_64, x86) APK를 만들어요.
+#  - 검사: 예전 안드로이드에 없는 기능을 쓰는지(lint NewApi), 16KB 페이지 폰에서 열리는지(ELF·zip 정렬)
+#  - 가상 폰: 안드로이드 7 · 9 · 11 · 13 · 15(16KB 페이지) · 16에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록
+#  실행: Actions → '안드로이드 점검' → Run workflow. 결과 파일(APK, 화면 사진, 기록)은 실행 화면 아래 Artifacts에 있어요.
+name: 안드로이드 점검
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXPO_PUBLIC_MODEL_URL: https://github.com/${{ github.repository }}/releases/latest/download/manifest.json
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: APK 만들기 (release, 4가지 CPU)
+        working-directory: app/android
+        run: ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64,x86
+      - name: 예전 안드로이드 호환 검사 (lint NewApi)
+        working-directory: app/android
+        continue-on-error: true
+        run: |
+          P=$(./gradlew -q projects 2>/dev/null | grep -o "':[^']*jinjja[^']*'" | head -1 | tr -d "'")
+          echo "모듈: $P"
+          ./gradlew --no-daemon "$P:lintRelease" || true
+          R=$(find .. -path '*jinjja-native*' -name 'lint-results-release.txt' | head -1)
+          echo "보고서: $R"
+          if [ -n "$R" ]; then
+            grep -E "NewApi|InlinedApi|WrongConstant|Error:" -A3 "$R" | head -120 || true
+            { echo "### lint (jinjja-native)"; echo '```'; grep -E "errors?, [0-9]+ warnings?|NewApi" "$R" | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            mkdir -p ../../check && cp "$R" ../../check/lint.txt
+          fi
+      - name: 16KB 페이지 폰 호환 검사 (ELF·zip 정렬)
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          ls -la "$APK"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p ../check x && cd x && unzip -q -o "../$APK" 'lib/*' && cd ..
+          bad=0; : > ../check/elf16k.txt
+          for so in x/lib/arm64-v8a/*.so x/lib/x86_64/*.so; do
+            al=$(readelf -lW "$so" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
+            ok=yes; for a in $al; do [ $((a)) -ge 16384 ] || ok=no; done
+            [ "$ok" = no ] && bad=$((bad+1))
+            echo "$ok $(basename "$(dirname "$so")")/$(basename "$so") $al" >> ../check/elf16k.txt
+          done
+          cat ../check/elf16k.txt
+          "$BT/zipalign" -c -P 16 -v 4 "$APK" > ../check/zipalign.txt 2>&1 && zip=ok || zip=fail
+          tail -3 ../check/zipalign.txt
+          { echo "### 16KB 페이지"; echo "- ELF 정렬이 16KB가 아닌 파일: $bad개"; echo "- zip 정렬(zipalign -P 16): $zip"; } >> "$GITHUB_STEP_SUMMARY"
+          grep '^no' ../check/elf16k.txt >> "$GITHUB_STEP_SUMMARY" || true
+          ls -la x/lib/*/ | head -60 > ../check/libs.txt
+          cp "$APK" ../check/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: check/
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: android-7, api: 24, img: google_apis }
+          - { name: android-9, api: 28, img: google_apis }
+          - { name: android-11, api: 30, img: google_apis }
+          - { name: android-13, api: 33, img: google_apis }
+          - { name: android-15-16kb, api: 35, img: google_apis_ps16k }
+          - { name: android-16, api: 36, img: google_apis }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: check
+      - name: 가상 폰 준비 (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          IMG="system-images;android-${{ matrix.api }};${{ matrix.img }};x86_64"
+          yes | "$SM" --licenses >/dev/null || true
+          "$SM" --install emulator platform-tools "$IMG" > /tmp/sdk.txt 2>&1 || { tail -20 /tmp/sdk.txt; exit 1; }
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n t -k "$IMG" -d pixel_5 --force
+          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> ~/.android/avd/t.avd/config.ini
+      - name: AI 모델 파일 받기 (최신 릴리스)
+        run: |
+          mkdir -p model && cd model
+          curl -fsSL --retry 3 "$EXPO_PUBLIC_MODEL_URL" -o manifest.json
+          python3 - <<'PY'
+          import json
+          m = json.load(open('manifest.json'))
+          b = m['backbone']
+          spec = {k: b[k] for k in ('id', 'input', 'output', 'size', 'mean', 'std', 'dim')}
+          if 'check' in b: spec['check'] = b['check']
+          json.dump(spec, open('model.json', 'w'), separators=(',', ':'))
+          open('urls.txt', 'w').write(b['url'] + '\n' + m['head']['url'] + '\n')
+          PY
+          curl -fsSL --retry 3 "$(sed -n 1p urls.txt)" -o model.onnx
+          curl -fsSL --retry 3 "$(sed -n 2p urls.txt)" -o global-head.json
+          ls -la
+      - name: 가상 폰 켜고 점검
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on -no-snapshot -cores 2 > /tmp/emu.txt 2>&1 &
+          ADB="$ANDROID_HOME/platform-tools/adb"; export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb wait-for-device
+          for i in $(seq 1 120); do [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 5; done
+          adb shell getprop sys.boot_completed
+          sleep 20
+          bash app/scripts/emulator-check.sh check/app-release.apk out model; rc=$?
+          { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-${{ matrix.name }}
+          path: out/

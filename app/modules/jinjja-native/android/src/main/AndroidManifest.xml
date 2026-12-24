@@ -14,9 +14,11 @@
   <application>
     <!-- 항상 살펴보기: 사용자가 휴대폰 설정의 접근성에서 직접 켜요.
          화면 한 장 보기만 쓰고, 다른 앱을 누르거나 조작하는 기능은 신청하지 않아요.
-         앱 화면과 다른 프로세스(:watch)에서 돌아서, 앱이 꺼져도 살펴보기는 계속돼요. -->
+         앱 화면과 다른 프로세스(:watch)에서 돌아서, 앱이 꺼져도 살펴보기는 계속돼요.
+         안드로이드 11(API 30)보다 예전 휴대폰에서는 꺼 둬요(res/values*/jinjja_bools.xml). -->
     <service
         android:name="com.jinjja.nat.ScreenWatchService"
+        android:enabled="@bool/jinjja_watch_on"
         android:process=":watch"
         android:label="@string/jinjja_watch_label"
         android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

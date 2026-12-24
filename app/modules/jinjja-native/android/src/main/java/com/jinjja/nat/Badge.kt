@@ -157,6 +157,11 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
     height = r.getHeight()
   }
 
+  // 화면을 돌리거나 크기가 바뀌면 표시가 화면 밖으로 나가지 않게 다시 맞춰요.
+  fun fit() {
+    if (attached) place()
+  }
+
   private fun place() {
     val r = root ?: return
     lp.x = min(max(0, lp.x), max(0, screenW() - r.getWidth()))

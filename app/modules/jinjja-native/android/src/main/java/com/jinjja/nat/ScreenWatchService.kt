@@ -107,7 +107,8 @@ class ScreenWatchService : AccessibilityService() {
   private var lastSave = 0L
   private var engineNote = ""     // AI 엔진에서 마지막으로 생긴 문제(앱 화면에 보여 줘요)
   private var engineFails = 0     // 엔진 문제가 이어진 횟수(늘수록 천천히 다시 해 봐요)
-  private var warmed = ""         // 미리 모델을 올려 두라고 부탁한 모델
+  private var warmed = ""         // 엔진 점검을 끝낸 모델
+  private var engineCheck = ""    // 엔진 점검 결과(앱 화면·오류 보고에 보여 줘요)
 
   override fun onCreate() {
     super.onCreate()
@@ -116,6 +117,11 @@ class ScreenWatchService : AccessibilityService() {
 
   override fun onServiceConnected() {
     super.onServiceConnected()
+    // 화면 한 장 보기는 안드로이드 11부터 돼요. 그보다 예전이면 아무것도 하지 않고 스스로 꺼요.
+    if (Build.VERSION.SDK_INT < 30) {
+      try { disableSelf() } catch (e: Throwable) {}
+      return
+    }
     instance = this
     val t = HandlerThread("jinjja-watch", Process.THREAD_PRIORITY_BACKGROUND)
     t.start()
@@ -146,7 +152,7 @@ class ScreenWatchService : AccessibilityService() {
       Store.writeText(this, "watch.json", JSONObject()
         .put("running", running).put("pid", Process.myPid()).put("since", since)
         .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
-        .put("model", engineNote.take(300)).toString())
+        .put("model", engineNote.take(300)).put("engine", engineCheck.take(200)).toString())
     } catch (e: Throwable) {
     }
   }
@@ -177,6 +183,12 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   override fun onInterrupt() {}
+
+  // 화면을 돌리거나(가로·세로) 접는 휴대폰을 펼치면 표시 자리를 다시 맞춰요.
+  override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    super.onConfigurationChanged(newConfig)
+    main.post { try { badge?.fit() } catch (e: Throwable) {} }
+  }
 
   override fun onUnbind(intent: Intent?): Boolean {
     shutdown("껐어요.")
@@ -305,8 +317,18 @@ class ScreenWatchService : AccessibilityService() {
     }
     val key = Guard.modelKey(this)
     if (warmed != key) {
+      // 켜진 뒤(또는 새 모델이 온 뒤) 처음 한 번: 정해진 무늬로 엔진을 점검하면서 모델을 미리 올려 둬요.
       warmed = key
-      try { Engine.warm(this) } catch (e: Throwable) {}
+      show(Badge.REST, "준비하는 중")
+      val c = Engine.selfCheck(this, true)
+      engineCheck = if (c.ok) "ok ${c.ms}ms" + (if (c.cos.isNaN()) "" else " cos=" + String.format(java.util.Locale.US, "%.4f", c.cos)) else c.error
+      Log.i(TAG, "engine check: $engineCheck")
+      saveState(true)
+      if (!c.ok) {
+        warmed = "" // 다음에 다시 점검해요
+        schedule(if (c.error.startsWith("engine_broken")) 60_000L else min(60_000L, 10_000L * (++engineFails)))
+        return
+      }
     }
     inFlight = true
     try {

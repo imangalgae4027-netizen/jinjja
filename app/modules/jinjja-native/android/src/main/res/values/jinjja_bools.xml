@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- 항상 살펴보기는 화면 한 장 보기(takeScreenshot)가 생긴 안드로이드 11부터 돼요.
+       그보다 예전 휴대폰에서는 접근성 설정 목록에도 나오지 않게 꺼 둬요(values-v30에서 켜요). -->
+  <bool name="jinjja_watch_on">false</bool>
+</resources>

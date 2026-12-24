@@ -1,5 +1,6 @@
 // Home.tsx — 첫 화면의 큰 상태 카드(항상 살펴보기), 켜기 전 안내, 멈췄을 때 안내, 문제 알림
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import type { MonitorState } from '../../modules/jinjja-native';
 import { mb } from '../core/manifest';
 import type { ModelState } from '../ai/models';
@@ -137,6 +138,8 @@ export function ConsentModal({ p, visible, onAgree, onCancel }: { p: Palette; vi
   ];
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+      {/* 화면 끝까지 그리는 휴대폰(안드로이드 15+)에서도 위 상태 표시줄·아래 내비게이션 바에 가리지 않게 */}
+      <SafeAreaView style={{ flex: 1, backgroundColor: p.bg }} edges={['top', 'bottom', 'left', 'right']}>
       <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={s.modal}>
         <Text style={[s.mKicker, { color: p.acc }]}>항상 살펴보기</Text>
         <Text style={[s.mTitle, { color: p.ink }]} accessibilityRole="header">켜기 전에 알려 드려요</Text>
@@ -156,6 +159,7 @@ export function ConsentModal({ p, visible, onAgree, onCancel }: { p: Palette; vi
         </Pressable>
         <Text style={[s.note, { color: p.sub }]}>동의하지 않아도 사진·영상을 직접 골라 검사하는 기능은 그대로 쓸 수 있어요.</Text>
       </ScrollView>
+      </SafeAreaView>
     </Modal>
   );
 }

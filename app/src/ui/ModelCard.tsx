@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { mb } from '../core/manifest';
 import { LEARN_URL, forgetAll, learnedCount, setContribute, settings } from '../ai/learn';
 import { MODEL_URL, checkForUpdate, installPending, type ModelState } from '../ai/models';
+import { engineCheckLine, lastEngineCheck } from '../ai/engine';
 import { hasNative } from '../ai/store';
 import { shadow, type Palette } from './theme';
 
@@ -11,6 +12,7 @@ export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onCh
   const [share, setShare] = useState(() => (hasNative ? settings().contribute : false));
   const [sure, setSure] = useState(false);
   const learned = hasNative && m.ready ? learnedCount() : 0;
+  const chk = hasNative && m.ready ? lastEngineCheck() : null;
 
   let status: string;
   if (!hasNative) status = 'Expo Go 시험 앱에서는 AI 모델을 쓸 수 없어요. 진짜일까 앱으로 설치하면 돼요.';
@@ -25,6 +27,7 @@ export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onCh
       <Text style={[s.h2, { color: p.ink }]}>폰 안 AI 모델</Text>
       <Text style={[s.body, { color: p.ink }]}>{status}</Text>
       {m.error ? <Text style={[s.body, s.gap, { color: p.red }]}>{m.error}</Text> : null}
+      {chk ? <Text style={[s.small, { color: chk.ok ? p.sub : p.red }]}>{engineCheckLine(chk)}</Text> : null}
 
       {hasNative && m.pending && !m.busy ? (
         <Pressable onPress={async () => { await installPending(); onChanged(); }} style={[s.btn, { backgroundColor: p.acc, borderColor: p.acc }]} accessibilityRole="button">

@@ -96,6 +96,13 @@ class JinjjaNativeModule : Module() {
       )
     }
 
+    // 이 휴대폰에서 AI 엔진 점검(정해진 무늬 사진으로). 설치 뒤 한 번, 새 모델이 온 뒤 한 번 불러요.
+    AsyncFunction("checkEngine") {
+      val c = Engine.selfCheck(ctx, false)
+      mapOf("ok" to c.ok, "ms" to c.ms.toDouble(), "cos" to (if (c.cos.isNaN()) -1.0 else c.cos), "error" to c.error,
+        "cfg" to (Guard.peek(ctx)?.optInt("cfg", 0) ?: 0))
+    }
+
     // '다시 해 보기': 엔진 기록을 지우고 처음 방식부터 다시 해요.
     AsyncFunction("resetEngine") {
       try { Engine.reset(ctx) } catch (e: Throwable) {}
@@ -159,6 +166,7 @@ class JinjjaNativeModule : Module() {
         "scans" to (j?.optInt("scans", 0) ?: 0),
         "alerts" to (j?.optInt("alerts", 0) ?: 0),
         "model" to (j?.optString("model", "") ?: ""),
+        "engine" to (j?.optString("engine", "") ?: ""),
       )
     }
 

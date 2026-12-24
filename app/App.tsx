@@ -20,6 +20,7 @@ import { analyzeShots, teachSet, type Analysis } from './src/ai/analyze';
 import { installGlobalHandler, onFatal, record, safely } from './src/ai/errors';
 import { flushContrib, learn, syncFromMonitor, syncHead } from './src/ai/learn';
 import { MODEL_URL, checkForUpdate, getModelState, installPending, loadLocal, onModelState, type ModelState } from './src/ai/models';
+import { checkEngineOnce } from './src/ai/engine';
 import {
   GUIDE_RESTART, engineState, giveConsent, markProblemsSeen, monitorAvailable, monitorState, newProblems, notificationsAllowed, openAppInfo, resetEngine,
   openWatchSettings, problemText, readAlerts, restrictedLikely, startMonitoring, stopMonitoring, writeConfig, type Alert, type Problem,
@@ -129,7 +130,12 @@ function Main() {
   // 처음 켤 때: 받아 둔 모델 확인 → 새 모델 확인(이틀에 한 번, 와이파이면 저절로 받기) → 예시 배우기 → 익명 기여 보내기
   useEffect(() => {
     // 모델이 준비되거나 바뀔 때마다 감시 서비스가 쓰는 판정 기준(head.json)도 바로 맞춰 둬요.
-    const off = onModelState(m => { setModel(m); syncHead(); });
+    const off = onModelState(m => {
+      setModel(m);
+      syncHead();
+      // 모델이 준비되면(설치 뒤·새 모델 뒤 한 번) 이 휴대폰에서 AI 엔진이 제대로 도는지 점검해요.
+      if (m.ready && !m.busy) setTimeout(() => { checkEngineOnce().then(() => { setProblems(newProblems()); setTick(t => t + 1); }).catch(() => {}); }, 2500);
+    });
     (async () => {
       try {
         await loadLocal();
@@ -360,7 +366,7 @@ function Main() {
   const mphase = stopping ? 'stopping' : phaseOf(mon, stuckMs);
 
   return (
-    <SafeAreaView style={[s.safe, { backgroundColor: p.bg }]} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={[s.safe, { backgroundColor: p.bg }]} edges={['top', 'left', 'right', 'bottom']}>
       <StatusBar style="auto" />
       <ScrollView ref={scroll} style={{ backgroundColor: p.bg }} contentContainerStyle={s.scroll}>
         <View style={s.header}>
@@ -452,7 +458,8 @@ function CheckCard({ p, primary, onPick, busy }: { p: Palette; primary: boolean;
 const s = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
-  scroll: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40 },
+  // 태블릿·가로 화면에서도 읽기 좋게 가운데에 너비를 맞춰요(안드로이드 16부터 큰 화면은 세로 고정이 풀려요).
+  scroll: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40, width: '100%', maxWidth: 720, alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14, marginTop: 4 },
   logo: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   logoText: { fontSize: 22, fontWeight: '900' },

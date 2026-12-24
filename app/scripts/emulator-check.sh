@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# 에뮬레이터(가상 안드로이드 폰)에서 진짜일까 APK를 점검해요. GitHub Actions의 '안드로이드 점검'이 불러요.
+#  1) 설치 → 2) AI 모델 준비(와이파이면 앱이 스스로 받고, 아니면 미리 받은 파일을 넣어요)
+#  3) 앱의 'AI 엔진 점검'(정해진 무늬 사진, 사진·화면 안 씀) → 4) 안드로이드 11+: 항상 살펴보기 켜고 엔진 점검
+#  5) 꺼진 기록(logcat·exit-info)과 화면 사진을 남겨요.
+# 사용: emulator-check.sh <apk> <결과 폴더> <모델 파일 폴더>
+set -uo pipefail
+APK=$1; OUT=$2; MODEL=$3
+PKG=io.github.imangalgae4027netizen.jinjja
+D=/data/data/$PKG/files/jinjja
+mkdir -p "$OUT"
+log() { echo "[$(date +%T)] $*"; echo "$*" >> "$OUT/summary.txt"; }
+sh_() { adb shell "$@" 2>/dev/null | tr -d '\r'; }
+problems=0
+
+adb root >/dev/null 2>&1; sleep 4; adb wait-for-device
+SDK=$(sh_ getprop ro.build.version.sdk)
+log "기기: 안드로이드 SDK $SDK · 페이지 크기 $(sh_ getconf PAGE_SIZE) · CPU $(sh_ getprop ro.product.cpu.abi)"
+# 화면이 꺼지거나 잠기면 항상 살펴보기가 쉬어요. 켜 두고 잠금을 풀어요.
+sh_ settings put system screen_off_timeout 1800000 >/dev/null; sh_ svc power stayon true >/dev/null
+sh_ input keyevent KEYCODE_WAKEUP >/dev/null; sh_ wm dismiss-keyguard >/dev/null; sh_ input keyevent 82 >/dev/null
+
+if ! adb install -r -g "$APK" > "$OUT/install.txt" 2>&1; then log "설치 실패: $(tail -1 "$OUT/install.txt")"; exit 1; fi
+log "설치 성공"
+adb logcat -c
+
+# 2) 처음 켜기: 와이파이로 보이면 앱이 스스로 AI 모델(약 90MB)을 받아요.
+sh_ am start -W -n $PKG/.MainActivity >/dev/null
+for i in $(seq 1 25); do sleep 4; [ -n "$(sh_ "ls $D/manifest.json")" ] && [ -n "$(sh_ "ls $D/model.onnx")" ] && break; done
+if [ -n "$(sh_ "ls $D/manifest.json")" ] && [ -n "$(sh_ "ls $D/model.onnx")" ]; then
+  log "AI 모델: 앱이 스스로 받았어요"
+else
+  log "AI 모델: 앱이 받지 않아서(와이파이 아님) 미리 받은 파일을 넣었어요"
+  sh_ am force-stop $PKG
+  U=$(sh_ "stat -c %u /data/data/$PKG")
+  sh_ "mkdir -p $D && chown $U:$U $D"
+  for f in model.onnx model.json manifest.json global-head.json; do
+    adb push "$MODEL/$f" /data/local/tmp/$f >/dev/null
+    sh_ "cp /data/local/tmp/$f $D/$f && chown $U:$U $D/$f && chmod 600 $D/$f"
+  done
+  sh_ "ls -lZ $D" > "$OUT/files.txt"
+  sh_ am start -W -n $PKG/.MainActivity >/dev/null
+fi
+
+# 3) 앱의 AI 엔진 점검 결과(engine-check.json)
+chk=""
+for i in $(seq 1 60); do sleep 4; chk=$(sh_ "cat $D/engine-check.json"); [ -n "$chk" ] && break; done
+echo "$chk" > "$OUT/engine-check.json"
+if echo "$chk" | grep -q '"ok":true'; then log "앱 AI 엔진 점검: 통과 $chk"; else log "앱 AI 엔진 점검: 실패 ${chk:-'(결과 없음)'}"; problems=$((problems+1)); fi
+sleep 3
+adb exec-out screencap -p > "$OUT/app.png" 2>/dev/null
+
+# 4) 항상 살펴보기(안드로이드 11+)
+if [ "$SDK" -ge 30 ]; then
+  sh_ settings put secure enabled_accessibility_services $PKG/com.jinjja.nat.ScreenWatchService >/dev/null
+  sh_ settings put secure accessibility_enabled 1 >/dev/null
+  sleep 6
+  # 사진이 없는 평범한 앱(전화 앱)을 열면 살펴보기가 쉬지 않고, 처음 한 번 엔진을 점검해요.
+  sh_ am start -a android.intent.action.DIAL >/dev/null
+  w=""
+  for i in $(seq 1 60); do sleep 4; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"engine":"ok' && break; echo "$w" | grep -q '"engine":"[a-z_]*:' && break; done
+  echo "$w" > "$OUT/watch.json"
+  if echo "$w" | grep -q '"engine":"ok'; then log "항상 살펴보기 엔진 점검: 통과 $(echo "$w" | grep -o '"engine":"[^"]*"')"
+  else log "항상 살펴보기 엔진 점검: 실패 ${w:-'(watch.json 없음)'}"; problems=$((problems+1)); fi
+  sleep 8
+  adb exec-out screencap -p > "$OUT/watch.png" 2>/dev/null
+  sh_ "dumpsys activity exit-info $PKG" > "$OUT/exit-info.txt"
+else
+  log "항상 살펴보기: 안드로이드 11 미만이라 없음(정상). 접근성 목록에 보이는지: $(sh_ "dumpsys accessibility" | grep -c ScreenWatchService)"
+fi
+
+# 5) 꺼진 기록
+sh_ "cat $D/engine.json" > "$OUT/engine.json"
+adb logcat -d > "$OUT/logcat.txt" 2>/dev/null
+grep -E "JinjjaEngine|JinjjaWatch" "$OUT/logcat.txt" | tail -40 > "$OUT/engine-log.txt"
+crash=$(grep -cE "Process: $PKG|Fatal signal.*jinjja|>>> $PKG" "$OUT/logcat.txt")
+if [ "$crash" -gt 0 ]; then
+  log "꺼짐 기록: ${crash}줄 (logcat.txt 참고)"
+  grep -n -B2 -A25 -E "Process: $PKG|Fatal signal.*jinjja|>>> $PKG" "$OUT/logcat.txt" | head -160 > "$OUT/crash.txt"
+  problems=$((problems+1))
+else
+  log "꺼짐 기록: 없음"
+fi
+log "엔진 상태: $(cat "$OUT/engine.json" | head -c 300)"
+[ "$problems" -eq 0 ] && log "결과: 통과" || log "결과: 문제 ${problems}개"
+exit "$problems"

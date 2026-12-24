@@ -150,11 +150,15 @@ object Engine {
   }
 
   // 엔진이 너무 오래 대답이 없으면(멈춤) 엔진 프로세스를 끝내요. 안드로이드가 새로 띄워 줘요.
-  private fun killEngine(ctx: Context) {
+  // 끝내기 전에 '멈춤'이라고 적어 둬요. 다음 엔진은 그걸 보고 계산 방식은 그대로 두고 더 오래 기다려요(느린 휴대폰).
+  private fun killEngine(ctx: Context, what: String) {
     try {
       val am = ctx.getSystemService(ActivityManager::class.java) ?: return
       val name = ctx.getPackageName() + ":engine"
-      am.getRunningAppProcesses()?.firstOrNull { it.processName == name }?.let { android.os.Process.killProcess(it.pid) }
+      am.getRunningAppProcesses()?.firstOrNull { it.processName == name }?.let { p ->
+        Guard.hang(ctx, p.pid, what)
+        android.os.Process.killProcess(p.pid)
+      }
     } catch (e: Throwable) {
     }
   }
@@ -178,10 +182,11 @@ object Engine {
       }
     }
     try {
-      return fut.get(timeoutMs, TimeUnit.MILLISECONDS)
+      // 느린 휴대폰: 엔진이 멈춘 적이 있으면 더 오래 기다려요(최대 3배).
+      return fut.get(timeoutMs * Guard.slow(ctx), TimeUnit.MILLISECONDS)
     } catch (e: TimeoutException) {
       fut.cancel(true)
-      killEngine(ctx)
+      killEngine(ctx, "code=$code")
       forgetBinder(b)
       throw Err("engine_hang", "AI 엔진이 너무 오래 걸려서 다시 켜요.")
     } catch (e: ExecutionException) {
@@ -223,8 +228,9 @@ object Engine {
   // ── 일 맡기기 ────────────────────────────────────────────────────────────────
   // bg: 항상 살펴보기가 부를 때 true(엔진이 낮은 우선순위로 해요)
 
+  // 기다리는 시간: 처음 한 번은 모델 올리기(수 초)와 자체 점검까지 해서, 느린 휴대폰에서는 1분이 넘을 수 있어요.
   fun embedRgb(ctx: Context, size: Int, rgb: ByteArray, bg: Boolean): FloatArray =
-    call(ctx, EMBED_RGB, 90_000L, { p ->
+    call(ctx, EMBED_RGB, 180_000L, { p ->
       p.writeInt(if (bg) 1 else 0)
       p.writeInt(size)
       p.writeByteArray(rgb)
@@ -232,7 +238,7 @@ object Engine {
 
   fun embedUri(ctx: Context, uri: String, rect: FloatArray?): FloatArray = again {
     val path = local(ctx, uri)
-    call(ctx, EMBED_URI, 120_000L, { p ->
+    call(ctx, EMBED_URI, 240_000L, { p ->
       p.writeInt(0)
       p.writeString(path)
       if (rect != null && rect.size == 4) {
@@ -245,20 +251,45 @@ object Engine {
   }
 
   fun readTextFile(ctx: Context, path: String, bg: Boolean): List<String> =
-    call(ctx, TEXT_FILE, 60_000L, { p ->
+    call(ctx, TEXT_FILE, 120_000L, { p ->
       p.writeInt(if (bg) 1 else 0)
       p.writeString(path)
     }) { r -> r.createStringArrayList() ?: emptyList<String>() }
 
   fun readTextUri(ctx: Context, uri: String): List<String> = again {
     val path = local(ctx, uri)
-    call(ctx, TEXT_URI, 60_000L, { p ->
+    call(ctx, TEXT_URI, 120_000L, { p ->
       p.writeInt(0)
       p.writeString(path)
     }) { r -> r.createStringArrayList() ?: emptyList<String>() }
   }
 
   fun ping(ctx: Context): Int = call(ctx, PING, 10_000L, {}) { r -> r.readInt() }
+
+  class Check(val ok: Boolean, val ms: Long, val cos: Double, val error: String)
+
+  // 이 휴대폰에서 AI 엔진 점검: 정해진 무늬 사진을 엔진에 넣어 보고, 모델을 만든 컴퓨터 값과 비교해요.
+  // 사진이나 화면은 쓰지 않아요. 앱(설치 뒤 한 번)과 항상 살펴보기(켜질 때)가 불러요.
+  fun selfCheck(ctx: Context, bg: Boolean): Check {
+    val spec = Detector.specOf(Store.dir(ctx)) ?: return Check(false, 0, Double.NaN, "no_model: AI 모델이 아직 없어요.")
+    val t0 = SystemClock.elapsedRealtime()
+    return try {
+      val e = embedRgb(ctx, spec.size, Detector.testPattern(spec.size), bg)
+      val ms = SystemClock.elapsedRealtime() - t0
+      val ref = spec.check
+      var cos = Double.NaN
+      if (ref != null && ref.size == e.size) {
+        var d = 0.0
+        var n = 0.0
+        for (i in e.indices) { d += e[i].toDouble() * ref[i].toDouble(); n += ref[i].toDouble() * ref[i].toDouble() }
+        cos = d / Math.sqrt(n).coerceAtLeast(1e-12)
+      }
+      val good = cos.isNaN() || cos >= 0.98
+      Check(good, ms, cos, if (good) "" else "check: 계산 결과가 달라요(cos=$cos)")
+    } catch (x: Err) {
+      Check(false, SystemClock.elapsedRealtime() - t0, Double.NaN, "${x.code}: ${x.message ?: ""}")
+    }
+  }
 
   fun reset(ctx: Context) {
     Guard.reset(ctx)

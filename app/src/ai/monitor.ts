@@ -1,11 +1,12 @@
 // monitor.ts — 안드로이드 '항상 살펴보기'(접근성 서비스) 켜기·끄기, 화면 표시, 알림 기록
-// 켜는 순서: ① 알림 허용(없어도 표시는 돼요) ② AI 모델 준비 ③ 휴대폰 설정 → 접근성에서 '진짜일까 자동 살펴보기' 켜기(한 번만)
-// 한 번 켜 두면 잠금을 풀어도, 휴대폰을 다시 켜도 계속 살펴봐요.
+// 켜는 순서: ① 안내 동의(처음 한 번) ② 알림 허용(없어도 표시는 돼요) ③ 휴대폰 설정 → 접근성에서 '진짜일까 자동 살펴보기' 켜기
+// AI 모델은 따로 받아요(와이파이면 저절로). 모델이 없으면 화면 구석에 'AI 모델을 받아 주세요'가 떠요.
+// 한 번 켜 두면 잠금을 풀어도, 휴대폰을 다시 켜도 계속 살펴봐요. 살펴보기는 앱과 다른 프로세스에서 돌아요.
 import { PermissionsAndroid, Platform } from 'react-native';
-import { Native, type MonitorState } from '../../modules/jinjja-native';
+import { Native, type InstallInfo, type MonitorState } from '../../modules/jinjja-native';
 import { rulesForNative } from '../core/scam';
-import { currentHead, syncFromMonitor } from './learn';
-import { getModelState } from './models';
+import { jsErrorsSince } from './errors';
+import { syncFromMonitor, syncHead } from './learn';
 import * as store from './store';
 
 // 알림에 앱 이름을 쉽게 보여 주려고 써요. 여기에 없는 앱도 모두 살펴봐요.
@@ -65,20 +66,64 @@ export function writeConfig() {
   });
 }
 
-export type StartResult = 'ok' | 'model' | 'access' | 'unsupported';
+// 켜기 버튼을 눌렀을 때 다음에 할 일
+//  ok: 이미 돌고 있어요  consent: 안내 화면(처음 한 번)  access: 접근성 설정을 열었어요
+//  stuck: 접근성은 켜져 있는데 멈춰 있어요(앱이 꺼진 뒤 안드로이드가 멈춰 둠) → 껐다 켜기 안내
+//  unsupported: 안드로이드 10 이하
+export type StartResult = 'ok' | 'consent' | 'access' | 'stuck' | 'unsupported';
 
-// 켜기 버튼: 'access'면 안내를 보여 준 뒤 접근성 설정을 열어요.
-export async function startMonitoring(): Promise<StartResult> {
-  if (!monitorAvailable || !Native) return 'unsupported';
-  if (Number(Platform.Version) >= 33) {
+const CONSENT = 'consent.json';
+
+// 구글 플레이 규칙: 접근성을 켜기 전에 따로 된 화면에서 무엇을 보는지 알리고 동의를 받아요(한 번만).
+export function consented(): boolean {
+  return !!store.readJson<{ v?: number }>(CONSENT)?.v;
+}
+
+export function giveConsent() {
+  store.writeJson(CONSENT, { v: 1, t: Date.now() });
+}
+
+// 설정 화면 위에 잠깐 뜨는 안내(무엇을 누르면 되는지)
+export const GUIDE_ON = "'설치된 앱'에서 '진짜일까 자동 살펴보기'를 눌러 켜 주세요";
+export const GUIDE_RESTART = "'진짜일까 자동 살펴보기'를 껐다가 다시 켜 주세요";
+export const GUIDE_RESTRICTED = "오른쪽 위 ⋮ → '제한된 설정 허용'을 눌러 주세요";
+
+export function openWatchSettings(guide: string = GUIDE_ON): boolean {
+  try { return !!Native?.openWatchSettings(guide); } catch { return false; }
+}
+
+export function openAppInfo(): boolean {
+  try { return !!Native?.openAppInfo?.(GUIDE_RESTRICTED); } catch { return false; }
+}
+
+export function installInfo(): InstallInfo | null {
+  try { return Native?.installInfo?.() ?? null; } catch { return null; }
+}
+
+// APK로 설치한 안드로이드 13 이상은 접근성을 켤 때 '제한된 설정' 창이 나올 수 있어요(플레이 스토어로 깔면 안 나와요).
+export function restrictedLikely(): boolean {
+  const i = installInfo();
+  return !!i && i.sdk >= 33 && i.sideloaded;
+}
+
+async function askNotifications() {
+  if (Platform.OS === 'android' && Number(Platform.Version) >= 33) {
     try { await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS); } catch { /* 알림 없이도 표시는 돼요 */ }
   }
+}
+
+// 켜기 버튼: 필요한 것을 차례로(알림 허용 → 설정 → 접근성 화면 열기) 해요.
+export async function startMonitoring(): Promise<StartResult> {
+  if (!monitorAvailable || !Native) return 'unsupported';
+  if (!consented()) return 'consent';
+  await askNotifications();
   writeConfig();
-  let on = false;
-  try { on = Native.watchEnabled(); } catch { on = false; }
-  if (!on) return 'access';
-  // 켜져 있어도 모델이 없으면 화면 구석에 'AI 모델을 받아 주세요'가 떠요.
-  return getModelState().ready && currentHead() ? 'ok' : 'model';
+  syncHead(); // 모델이 있으면 판정 기준(head.json)을 바로 써 둬요.
+  const st = monitorState();
+  if (st.running) return 'ok';
+  if (st.enabled) return 'stuck';
+  openWatchSettings(GUIDE_ON);
+  return 'access';
 }
 
 export async function notificationsAllowed(): Promise<boolean> {
@@ -86,10 +131,7 @@ export async function notificationsAllowed(): Promise<boolean> {
   try { return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS); } catch { return true; }
 }
 
-export function openWatchSettings(): boolean {
-  try { return !!Native?.openWatchSettings(); } catch { return false; }
-}
-
+// 끄기: 살펴보기가 몇 초 안에 스스로 꺼져요(휴대폰 설정의 접근성 스위치도 함께 꺼져요).
 export function stopMonitoring() {
   try { Native?.stopWatch(); } catch { /* 이미 꺼져 있어요 */ }
 }
@@ -98,6 +140,45 @@ const OFF: MonitorState = { running: false, enabled: false, reason: '', since: 0
 
 export function monitorState(): MonitorState {
   try { return Native ? { ...OFF, ...Native.monitorState() } : OFF; } catch { return OFF; }
+}
+
+// 앱이나 살펴보기가 문제로 끝난 기록(지난번에 확인한 뒤로). 사용자가 Claude에게 보내 고칠 수 있게 보여 줘요.
+export interface Problem { t: number; process: string; reason: string; desc: string }
+const SEEN = 'problems-seen.json';
+
+export function newProblems(): Problem[] {
+  const since = Number(store.readJson<{ t?: number }>(SEEN)?.t ?? 0);
+  let native: Problem[] = [];
+  try {
+    const arr = Native?.problems ? (JSON.parse(Native.problems(since)) as Problem[]) : [];
+    native = Array.isArray(arr) ? arr.filter(x => x && Number(x.t) > since) : [];
+  } catch {
+    native = [];
+  }
+  const js = jsErrorsSince(since).map(x => ({ t: x.t, process: 'app-js', reason: 'js', desc: `[${x.where}] ${x.msg}` }));
+  return [...native, ...js].sort((a, b) => b.t - a.t).slice(0, 6);
+}
+
+export function markProblemsSeen() {
+  store.writeJson(SEEN, { t: Date.now() });
+}
+
+const REASONS: Record<string, string> = {
+  crash_log: '오류로 꺼짐', crash: '오류로 꺼짐', crash_native: '내부 오류로 꺼짐', anr: '응답 없음으로 꺼짐',
+  low_memory: '메모리가 모자라 꺼짐', excessive_resource: '배터리·성능을 많이 써서 꺼짐', init_failure: '시작하다 꺼짐',
+  js: '화면 오류',
+};
+
+export function problemText(list: Problem[], extra = ''): string {
+  const i = installInfo();
+  const head = [`진짜일까 오류 보고 (${new Date().toISOString()})`, i ? `기기: ${i.device}, 안드로이드 SDK ${i.sdk}, 설치: ${i.installer || '알 수 없음'}` : ''];
+  const body = list.map(x => `- ${new Date(x.t).toLocaleString()} · ${x.process} · ${REASONS[x.reason] ?? x.reason}\n${String(x.desc || '').slice(0, 3000)}`);
+  return [...head, extra, ...body].filter(Boolean).join('\n');
+}
+
+export function problemLabel(x: Problem): string {
+  const where = x.process.endsWith(':watch') || x.process === 'watch' ? '항상 살펴보기' : '앱';
+  return `${where} · ${REASONS[x.reason] ?? '꺼짐'}`;
 }
 
 export interface Alert {

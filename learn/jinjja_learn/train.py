@@ -56,14 +56,88 @@ def fit_temperature(z: np.ndarray, y: np.ndarray, c: np.ndarray | None = None) -
     return float(grid[int(np.argmin(losses))])
 
 
-def thresholds(p_real: np.ndarray, fpr_sus: float = 0.10, fpr_ai: float = 0.02) -> dict:
-    if len(p_real) < 10:
+def _balanced_rates(p: np.ndarray, y: np.ndarray, t: float):
+    """t를 기준으로 나눌 때: AI 중 t 이상인 비율, 진짜 중 t 이상인 비율"""
+    ai, real = p[y == 1], p[y == 0]
+    tpr = float((ai >= t).mean()) if len(ai) else 0.0
+    fpr = float((real >= t).mean()) if len(real) else 0.0
+    return tpr, fpr
+
+
+def thresholds(p: np.ndarray, y: np.ndarray | None = None, fpr_sus: float = 0.10, fpr_ai: float = 0.02,
+               precision: float = 0.90) -> dict:
+    """확률 기준값 세 개를 정해요(AI와 진짜를 같은 수로 본다고 하고 계산해요).
+
+    ai : 진짜를 AI라고 잘못 부르는 비율이 fpr_ai(2%) 이하 → 알림
+    sus: 진짜의 fpr_sus(10%)만 넘고, 이 위로 'AI'라고 답한 것 중 precision(90%) 이상이 실제 AI
+    low: 이 아래로 'AI 흔적 적어요'라고 답한 것 중 precision(90%) 이상이 실제 진짜
+    low~sus는 '판단이 어려워요'예요. 그래서 '답한 것'은 양쪽 모두 90% 이상 맞도록 맞춰요.
+    y가 없으면(예전 방식) p를 진짜 사진의 확률로 보고 ai·sus만 정해요.
+    """
+    p = np.asarray(p, np.float64)
+    if y is None:
+        p_real = p
+        if len(p_real) < 10:
+            return {"sus": 0.6, "ai": 0.85}
+        sus = float(np.quantile(p_real, 1 - fpr_sus))
+        ai = float(np.quantile(p_real, 1 - fpr_ai))
+        sus = min(0.9, max(0.5, sus))
+        ai = min(0.99, max(sus + 0.05, ai, 0.7))
+        return {"sus": round(sus, 4), "ai": round(ai, 4)}
+    y = np.asarray(y, np.float64)
+    p_real = p[y == 0]
+    if len(p_real) < 10 or (y == 1).sum() < 10:
         return {"sus": 0.6, "ai": 0.85}
     sus = float(np.quantile(p_real, 1 - fpr_sus))
+    grid = np.unique(np.round(np.quantile(p, np.linspace(0, 1, 401)), 4))  # 0.25% 간격 후보
+    # 'AI'라고 답한 것 중 90% 이상이 AI가 되는 가장 낮은 기준
+    for t in grid:
+        tpr, fpr = _balanced_rates(p, y, t)
+        if tpr + fpr > 0 and tpr / (tpr + fpr) >= precision:
+            sus = max(sus, float(t))
+            break
     ai = float(np.quantile(p_real, 1 - fpr_ai))
     sus = min(0.9, max(0.5, sus))
     ai = min(0.99, max(sus + 0.05, ai, 0.7))
-    return {"sus": round(sus, 4), "ai": round(ai, 4)}
+    # 'AI 흔적 적어요'라고 답한 것 중 90% 이상이 진짜가 되는 가장 높은 기준
+    low = None
+    for t in grid[::-1]:
+        if t >= sus:
+            continue
+        tpr, fpr = _balanced_rates(p, y, t)
+        tnr, fnr = 1 - fpr, 1 - tpr  # t 아래에 있는 진짜, AI 비율
+        if tnr > 0 and tnr / (tnr + fnr) >= precision:
+            low = float(t)
+            break
+    out = {"sus": round(sus, 4), "ai": round(ai, 4)}
+    if low is not None:
+        out["low"] = round(min(max(low, 0.02), sus - 0.02), 4)
+    return out
+
+
+def decisive(y: np.ndarray, p: np.ndarray, thr: dict) -> dict:
+    """'AI'(sus 이상) 또는 'AI 흔적 적어요'(low 아래)라고 답한 것만 봤을 때 맞힌 비율과, 답한 비율.
+    AI와 진짜를 같은 수로 본다고 하고 계산해요."""
+    low = thr.get("low", min(0.5, thr["sus"] * 0.8))
+    y = np.asarray(y, np.float64)
+    out = {}
+    accs, covs = [], []
+    for lab in (0, 1):
+        m = y == lab
+        if not m.any():
+            return {"decisive_acc": float("nan"), "coverage": float("nan")}
+        said_ai = p[m] >= thr["sus"]
+        said_real = p[m] < low
+        answered = said_ai | said_real
+        right = (said_ai if lab == 1 else said_real)
+        covs.append(float(answered.mean()))
+        accs.append((float(right.sum()), float(answered.sum()), float(m.sum())))
+    # 클래스마다 같은 무게: 정답 수와 답한 수를 각 클래스 크기로 나눠 더해요.
+    r = sum(a[0] / a[2] for a in accs)
+    n = sum(a[1] / a[2] for a in accs)
+    out["decisive_acc"] = round(r / n, 4) if n > 0 else float("nan")
+    out["coverage"] = round(sum(covs) / 2, 4)
+    return out
 
 
 def auc(y: np.ndarray, s: np.ndarray) -> float:
@@ -107,6 +181,7 @@ def metrics(y: np.ndarray, p: np.ndarray, thr: dict) -> dict:
         "fpr_ai": round(rate(neg, thr["ai"]), 4),
         "ece": round(ece(y, p), 4),
         "n_test": int(len(y)),
+        **decisive(y, p, thr),
     }
 
 
@@ -170,7 +245,7 @@ def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), ancho
     z_va = X[va] @ theta[:-1] + theta[-1]
     T = fit_temperature(z_va, y[va], c_va)
     p_va = sigmoid(z_va / T)
-    thr = thresholds(p_va[y[va] == 0])
+    thr = thresholds(p_va, y[va])
     # 시험 자료로 점수
     p_te = sigmoid((X[te] @ theta[:-1] + theta[-1]) / T)
     m = metrics(y[te], p_te, thr)
@@ -188,10 +263,11 @@ def evaluate_head(head: dict, X, y) -> dict:
     return metrics(np.asarray(y, np.float64), p, head["thr"])
 
 
-def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller: str = "") -> tuple[bool, str]:
+def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller: str = "", upgrade: str = "") -> tuple[bool, str]:
     """새 모델을 내보낼지 정해요. 믿을 수 있는 시험 자료에서 나빠지면 절대 내보내지 않아요.
 
     smaller: 백본이 크게 줄었으면 그 설명(예: "350MB → 98MB"). 점수가 그대로여도 내보내요.
+    upgrade: 판정 방식이 좋아졌으면 그 설명(예: '판단이 어려워요' 구간 추가). 점수가 그대로여도 내보내요.
     """
     if old is None:
         return True, "첫 모델이에요."
@@ -204,6 +280,8 @@ def gate(old: dict | None, new: dict, new_items: int, min_new: int = 20, smaller
     better = new["auc"] > old["auc"] + 0.001 or new["tpr_ai"] > old["tpr_ai"] + 0.01
     if not better and smaller:
         return True, f"점수는 그대로이고 모델 크기가 줄었어요({smaller})."
+    if not better and upgrade:
+        return True, f"점수는 그대로이고 {upgrade}"
     if not better and new_items < min_new:
         return False, f"새 자료가 {new_items}개뿐이고 점수도 그대로예요."
     return True, "시험 점수가 유지되거나 좋아졌어요."

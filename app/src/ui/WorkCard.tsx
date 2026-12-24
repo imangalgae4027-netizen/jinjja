@@ -41,7 +41,7 @@ export function WorkCard({ p, name, steps, onStop }: { p: Palette; name: string;
 }
 
 const s = StyleSheet.create({
-  card: { borderRadius: 22, padding: 20, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 6 },
+  card: { borderRadius: 24, padding: 20, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
   title: { fontSize: 26, fontWeight: '900', marginBottom: 4 },
   small: { fontSize: 15, lineHeight: 22 },
   gap: { marginTop: 14 },

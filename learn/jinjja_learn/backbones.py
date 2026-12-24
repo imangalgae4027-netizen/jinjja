@@ -1,8 +1,11 @@
 """큰 AI 모델(백본)을 폰에서 돌릴 ONNX 파일로 내보내요.
 
-후보는 둘이고, 학습 파이프라인이 둘 다 시험해서 점수가 좋은 쪽을 골라요.
+후보가 여럿이고, 학습 파이프라인이 모두 시험해서 점수가 좋은 쪽을 골라요.
   - dinov2-small: 메타 DINOv2 ViT-S/14 (Apache-2.0). 작아요(8비트로 줄이면 약 25MB).
   - clip-b32: OpenAI CLIP ViT-B/32 (MIT). AI 사진 판별 연구에서 많이 써요(8비트로 줄이면 약 100MB, 원래는 350MB).
+  - clip-b16: OpenAI CLIP ViT-B/16 (MIT). 크기는 b32와 비슷하지만 사진을 더 잘게(16픽셀) 봐서
+    작은 흔적을 더 잘 잡아요. 대신 폰에서 계산이 약 4배 걸려요.
+cost: 폰에서 한 번 살펴보는 데 드는 계산량(clip-b32 = 1). 점수 차이가 작으면 가벼운 쪽을 골라요.
 
 줄이는 방법: 가중치만 8비트로 바꾸고 계산은 그대로 해요(MatMulNBits, onnxruntime 1.24 이상).
 실제 사진으로 원래 모델과 비교해서, 거의 같을 때만 줄인 모델을 써요. 아니면 원래 모델을 써요.
@@ -35,8 +38,19 @@ CANDIDATES: dict[str, dict] = {
         "mean": [0.48145466, 0.4578275, 0.40821073],
         "std": [0.26862954, 0.26130258, 0.27577711],
         "license": "MIT",
+        "cost": 1.0,
+    },
+    "clip-b16": {
+        "hf": "openai/clip-vit-base-patch16",
+        "kind": "clip",
+        "size": 224,
+        "mean": [0.48145466, 0.4578275, 0.40821073],
+        "std": [0.26862954, 0.26130258, 0.27577711],
+        "license": "MIT",
+        "cost": 4.0,
     },
 }
+CANDIDATES["dinov2-small"]["cost"] = 1.3
 
 INPUT = "pixel_values"
 OUTPUT = "embeds"
@@ -218,6 +232,7 @@ def export(name: str, out_dir: str | os.PathLike, quantize: bool = True) -> dict
         "quant": how,
         "license": spec["license"],
         "source": spec["hf"],
+        "cost": spec.get("cost", 1.0),
     }
     (out / f"{name}.json").write_text(json.dumps(info, ensure_ascii=False, indent=2))
     return info

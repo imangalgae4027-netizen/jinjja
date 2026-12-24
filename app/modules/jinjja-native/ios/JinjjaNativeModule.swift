@@ -37,13 +37,20 @@ public final class JinjjaNativeModule: Module {
       return try TextReader.lines(img)
     }
 
+    Function("forgetImage") { () -> Bool in true }
+
     Function("monitorSupported") { () -> Bool in false }
     Function("watchEnabled") { () -> Bool in false }
-    Function("openWatchSettings") { () -> Bool in false }
+    Function("openWatchSettings") { (guide: String?) -> Bool in false }
+    Function("openAppInfo") { (guide: String?) -> Bool in false }
     Function("stopWatch") { () -> Bool in false }
     Function("monitorState") { () -> [String: Any] in
-      ["running": false, "enabled": false, "reason": "", "since": 0, "scans": 0, "alerts": 0]
+      ["running": false, "enabled": false, "reason": "", "since": 0, "scans": 0, "alerts": 0, "model": ""]
     }
+    Function("installInfo") { () -> [String: Any] in
+      ["installer": "", "sideloaded": false, "sdk": 0, "device": "iPhone"]
+    }
+    Function("problems") { (since: Double) -> String in "[]" }
     Function("readAlerts") { () -> String in "" }
     Function("takeQueue") { () -> String in "" }
     AsyncFunction("feedback") { (id: String, y: Int) -> Bool in false }

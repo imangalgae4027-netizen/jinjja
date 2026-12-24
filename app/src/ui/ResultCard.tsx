@@ -158,7 +158,7 @@ export function ResultCard({ r, p, thumbs, example, speaking, onListen, onShare,
 
 const s = StyleSheet.create({
   flex: { flex: 1 },
-  card: { borderRadius: 22, padding: 20, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 6 },
+  card: { borderRadius: 24, padding: 20, shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
   ex: { fontSize: 15, marginBottom: 12 },
   verdict: { flexDirection: 'row', gap: 14, padding: 16, borderRadius: 16, alignItems: 'flex-start' },
   lamp: { width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center' },
@@ -193,6 +193,6 @@ const s = StyleSheet.create({
   teachRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
   teachBtn: { flex: 1, minHeight: 56, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   teachText: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
-  btn: { minHeight: 58, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  btn: { minHeight: 56, borderRadius: 16, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   btnText: { fontSize: 19, fontWeight: '700' },
 });

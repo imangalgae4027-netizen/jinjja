@@ -240,6 +240,35 @@ class EndToEnd(unittest.TestCase):
         (GOLD / "head_cases.json").write_text(json.dumps(cases))
 
 
+class ThresholdTest(unittest.TestCase):
+    """'답한 것'이 양쪽 모두 90% 이상 맞도록 기준을 정하는지"""
+
+    def test_precision_both_sides(self):
+        import numpy as np
+        from jinjja_learn import train
+        rng = np.random.default_rng(3)
+        p = np.concatenate([rng.beta(2, 5, 3000), rng.beta(5, 2, 3000)])
+        y = np.concatenate([np.zeros(3000), np.ones(3000)])
+        thr = train.thresholds(p, y)
+        self.assertIn("low", thr)
+        self.assertLess(thr["low"], thr["sus"])
+        self.assertLess(thr["sus"], thr["ai"])
+        real, ai = p[y == 0], p[y == 1]
+        tnr, fnr = (real < thr["low"]).mean(), (ai < thr["low"]).mean()
+        tpr, fpr = (ai >= thr["sus"]).mean(), (real >= thr["sus"]).mean()
+        self.assertGreaterEqual(tnr / (tnr + fnr), 0.89)
+        self.assertGreaterEqual(tpr / (tpr + fpr), 0.89)
+        m = train.decisive(y, p, thr)
+        self.assertGreaterEqual(m["decisive_acc"], 0.89)
+        self.assertGreater(m["coverage"], 0.3)
+
+    def test_old_call_still_works(self):
+        import numpy as np
+        from jinjja_learn import train
+        thr = train.thresholds(np.linspace(0, 0.8, 200))
+        self.assertEqual(set(thr), {"sus", "ai"})
+
+
 if __name__ == "__main__":
     unittest.main()
 

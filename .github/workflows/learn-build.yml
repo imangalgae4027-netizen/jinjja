@@ -1,6 +1,7 @@
 # AI 판별 모델 만들기 (무료: 공개 저장소의 GitHub Actions)
 #  - 처음 한 번: Actions 탭 → 'AI 모델 만들기' → Run workflow (mode: full)
-#    백본 후보 두 개를 내보내고, 공개 데이터셋으로 학습해 점수가 좋은 쪽을 배포해요. 1~3시간 걸려요.
+#    백본 후보(clip-b32, clip-b16)를 내보내고, 공개 데이터셋으로 학습해 점수가 좋은 쪽을 배포해요. 1~4시간 걸려요.
+#    점수 차이가 작으면(AUC 0.01 안쪽) 폰에서 가벼운 쪽을 골라요. 지금 배포된 모델보다 나빠지면 배포하지 않아요.
 #  - 매달 1일 자동(mode: refresh): 지금 백본은 그대로 두고 최신 데이터셋으로 판정 머리를 다시 학습해요.
 #    시험 점수가 떨어지면 배포하지 않아요.
 name: AI 모델 만들기
@@ -15,10 +16,10 @@ on:
         options: [full, refresh]
       candidates:
         description: '시험할 백본 후보(쉼표로 구분)'
-        default: 'dinov2-small,clip-b32'
+        default: 'clip-b32,clip-b16'
       per_class:
         description: 'AI·진짜 각각 몇 장으로 학습할지'
-        default: '3000'
+        default: '6000'
   schedule:
     - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
 
@@ -53,7 +54,7 @@ jobs:
         run: python -m unittest discover -s tests
       - name: 학습 자료 개수 맞추기
         env:
-          PER_CLASS: ${{ inputs.per_class || '3000' }}
+          PER_CLASS: ${{ inputs.per_class || '6000' }}
         run: |
           python - <<'EOF'
           import json, os
@@ -65,7 +66,7 @@ jobs:
           EOF
       - name: 백본 준비
         env:
-          CANDIDATES: ${{ inputs.candidates || 'dinov2-small,clip-b32' }}
+          CANDIDATES: ${{ inputs.candidates || 'clip-b32,clip-b16' }}
         run: |
           if [ "$MODE" = full ]; then
             python -m jinjja_learn.cli export --names "$CANDIDATES" --out work/backbones
@@ -102,7 +103,9 @@ jobs:
       - name: 배포할지 정하기 (시험 점수 관문)
         if: env.SKIP != '1'
         run: |
-          CUR=""; [ "$MODE" = refresh ] && CUR="--current current"
+          # full일 때도 지금 배포된 모델과 비교해요(나빠지면 배포하지 않아요).
+          if [ "$MODE" = full ]; then mkdir -p current; gh release download --pattern manifest.json --pattern head.json --dir current --clobber || echo "아직 배포된 모델이 없어요."; fi
+          CUR=""; [ -f current/manifest.json ] && [ -f current/head.json ] && CUR="--current current"
           SEL=$(python -c "import json;print(json.load(open('work/selected.json'))['dir'])")
           N=$(basename "$SEL")
           python -m jinjja_learn.cli publish --selected work/selected.json --repo "$GITHUB_REPOSITORY" --out dist $CUR --embeds "work/embeds/$N.npz" --new-items 0
@@ -121,5 +124,5 @@ jobs:
         if: always()
         run: |
           echo "## 학습 결과" >> "$GITHUB_STEP_SUMMARY"
-          for r in work/heads/*/report.json; do python -c "import json,sys;r=json.load(open(sys.argv[1]));m=r['metrics'];print(f\"- {r['backbone']['id']}: AUC {m['auc']}, 정확도 {m['acc']}, 알림 오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']}\")" "$r" >> "$GITHUB_STEP_SUMMARY" || true; done
+          for r in work/heads/*/report.json; do python -c "import json,sys;r=json.load(open(sys.argv[1]));m=r['metrics'];print(f\"- {r['backbone']['id']}: AUC {m['auc']}, 정확도 {m['acc']}, 답한 것 정확도 {m.get('decisive_acc')}, 답한 비율 {m.get('coverage')}, 알림 오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']}\")" "$r" >> "$GITHUB_STEP_SUMMARY" || true; done
           [ -f dist/decision.json ] && python -c "import json;d=json.load(open('dist/decision.json'));print(f\"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})\")" >> "$GITHUB_STEP_SUMMARY" || true

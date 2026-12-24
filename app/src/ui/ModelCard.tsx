@@ -5,7 +5,7 @@ import { mb } from '../core/manifest';
 import { LEARN_URL, forgetAll, learnedCount, setContribute, settings } from '../ai/learn';
 import { MODEL_URL, checkForUpdate, installPending, type ModelState } from '../ai/models';
 import { hasNative } from '../ai/store';
-import type { Palette } from './theme';
+import { shadow, type Palette } from './theme';
 
 export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onChanged: () => void }) {
   const [share, setShare] = useState(() => (hasNative ? settings().contribute : false));
@@ -21,7 +21,7 @@ export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onCh
   else status = '아직 AI 모델이 없어요. 인터넷에 연결하고 아래 버튼을 눌러 주세요.';
 
   return (
-    <View style={[s.card, { backgroundColor: p.soft }]}>
+    <View style={[s.card, shadow, { backgroundColor: p.card }]}>
       <Text style={[s.h2, { color: p.ink }]}>폰 안 AI 모델</Text>
       <Text style={[s.body, { color: p.ink }]}>{status}</Text>
       {m.error ? <Text style={[s.body, s.gap, { color: p.red }]}>{m.error}</Text> : null}
@@ -76,14 +76,14 @@ export function ModelCard({ p, m, onChanged }: { p: Palette; m: ModelState; onCh
 }
 
 const s = StyleSheet.create({
-  card: { borderRadius: 18, padding: 18, marginHorizontal: 18, marginTop: 24 },
-  h2: { fontSize: 24, fontWeight: '900', marginBottom: 6 },
-  h3: { fontSize: 19, fontWeight: '900', marginTop: 18, marginBottom: 4 },
-  body: { fontSize: 17, lineHeight: 26 },
+  card: { borderRadius: 24, padding: 18, marginTop: 12 },
+  h2: { fontSize: 19, fontWeight: '800', marginBottom: 6 },
+  h3: { fontSize: 17, fontWeight: '800', marginTop: 18, marginBottom: 4 },
+  body: { fontSize: 16, lineHeight: 24 },
   small: { fontSize: 15, lineHeight: 22, marginTop: 6 },
   gap: { marginTop: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
   flex: { flex: 1 },
-  btn: { marginTop: 14, minHeight: 56, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
-  btnText: { fontSize: 18, fontWeight: '700' },
+  btn: { marginTop: 14, minHeight: 52, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  btnText: { fontSize: 17, fontWeight: '700' },
 });

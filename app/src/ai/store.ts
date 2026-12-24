@@ -1,4 +1,5 @@
 // store.ts — 앱 전용 폴더(네이티브와 같이 쓰는 files/jinjja/) 읽고 쓰기
+// 항상 살펴보기는 다른 프로세스에서 같은 파일을 읽어요. 그래서 다 쓴 뒤 이름을 바꾸는 방식으로 써요(반쯤 쓴 파일을 읽지 않게).
 import { Directory, File } from 'expo-file-system';
 import { Native } from '../../modules/jinjja-native';
 
@@ -30,14 +31,25 @@ export function readJson<T = unknown>(name: string): T | null {
 }
 
 export function writeText(name: string, text: string): boolean {
-  const f = file(name);
-  if (!f) return false;
+  const d = dir();
+  if (!d) return false;
   try {
-    if (!f.exists) f.create({ intermediates: true });
-    f.writeSync(text);
+    const tmp = new File(d, `${name}.tmp`);
+    if (tmp.exists) tmp.delete();
+    tmp.create({ intermediates: true });
+    tmp.writeSync(text);
+    tmp.moveSync(new File(d, name), { overwrite: true });
     return true;
   } catch {
-    return false;
+    // 이름 바꾸기가 안 되면 바로 써요.
+    try {
+      const f = new File(d, name);
+      if (!f.exists) f.create({ intermediates: true });
+      f.writeSync(text);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

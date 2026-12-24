@@ -15,6 +15,7 @@
 | 화면·사진 속 글자 | 'AI 정보' 같은 플랫폼 표시, 투자·송금 권유 같은 문구 찾기 | 저장하지 않아요. |
 | 지금 앞에 떠 있는 앱 이름 (안드로이드 접근성 기능) | 홈 화면·설정·이 앱에서는 쉬기, 알림에 앱 이름 보여 주기 | 알림 기록에만 앱 이름이 남고, 밖으로 보내지 않아요. |
 | 스스로 배운 것 (숫자 요약값과 정답) | 이 휴대폰의 판별을 더 정확하게 | '이 폰에서 배운 것 지우기'로 지울 수 있어요. |
+| 앱이 갑자기 꺼진 기록 (오류 내용, 기기 종류, 안드로이드 버전, 꺼진 이유) | 다음에 앱을 켰을 때 '지난번에 갑자기 꺼진 적이 있어요'로 알려 주기 | 사진·화면은 들어가지 않아요. 사용자가 '원인 보내기'를 직접 눌러 공유할 때만 밖으로 나가고, 그 밖에는 휴대폰 안에만 있어요. |
 
 앱을 지우면 휴대폰 안의 자료도 모두 지워져요.
 
@@ -74,4 +75,5 @@
 - **Model downloads.** Model files are downloaded from GitHub, which may process connection data (such as IP addresses) under its own privacy statement.
 - **Google ML Kit (Android).** Text recognition runs on the device; ML Kit may send diagnostic data (device model, OS and app version, latency, error codes, per-installation identifiers) to Google over HTTPS.
 - **"Learn together" (optional, off by default).** If turned on, the app sends numeric summaries (768-number embeddings that cannot show the original photo), labels and their source, the model name, the date, and a random app-generated ID to a Cloudflare server. IP addresses are not stored; a salted daily hash is used only for that day's rate limit. Data is used only to retrain the public detection model, is not stored elsewhere, and is deleted automatically after 180 days. Because the data carries only a random ID, individual deletion requests cannot be matched; data expires after 180 days.
+- **Crash diagnostics (on device).** If the app or the screen check stops unexpectedly, the error text, device model, Android version and the system's exit reason are kept on the device so the app can show them next time. They contain no photos or screen content and leave the device only if the user taps "send cause" and shares them.
 - **No selling or sharing** of personal data. Not directed to children. All transfers use HTTPS.

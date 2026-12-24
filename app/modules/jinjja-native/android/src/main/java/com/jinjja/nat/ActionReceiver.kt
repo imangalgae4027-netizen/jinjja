@@ -12,12 +12,15 @@ class ActionReceiver : BroadcastReceiver() {
   }
 
   override fun onReceive(ctx: Context, intent: Intent) {
-    when (intent.action) {
-      FEEDBACK -> {
-        val id = intent.getStringExtra("id") ?: return
-        Feedback.apply(ctx, id, intent.getIntExtra("y", -1))
-        Notifier.cancel(ctx, id)
+    try {
+      when (intent.action) {
+        FEEDBACK -> {
+          val id = intent.getStringExtra("id") ?: return
+          Feedback.apply(ctx, id, intent.getIntExtra("y", -1))
+          Notifier.cancel(ctx, id)
+        }
       }
+    } catch (e: Throwable) {
     }
   }
 }
@@ -26,29 +29,37 @@ class ActionReceiver : BroadcastReceiver() {
 object Feedback {
   fun apply(ctx: Context, id: String, y: Int): Boolean {
     if (y != 0 && y != 1) return false
-    val lines = Store.readLines(ctx, "alerts.jsonl")
-    var found: JSONObject? = null
-    val out = lines.map { line ->
-      try {
-        val j = JSONObject(line)
-        if (j.optString("id") == id) {
-          j.put("fb", y)
-          found = j
+    // 살펴보기(다른 프로세스)가 같은 파일에 알림을 더할 수 있어서, 읽고-고치고-쓰기를 한 번에 잠가요.
+    val ok = Store.locked(ctx) {
+      val lines = Store.rawReadLines(ctx, "alerts.jsonl")
+      var found: JSONObject? = null
+      val out = lines.map { line ->
+        try {
+          val j = JSONObject(line)
+          if (j.optString("id") == id) {
+            j.put("fb", y)
+            found = j
+          }
+          j.toString()
+        } catch (e: Exception) {
+          line
         }
-        j.toString()
-      } catch (e: Exception) {
-        line
+      }
+      val rec = found
+      if (rec == null) {
+        false
+      } else {
+        Store.rawWriteLines(ctx, "alerts.jsonl", out)
+        val e = rec.optString("e")
+        if (e.isNotEmpty()) {
+          Store.rawAppendLine(ctx, "queue.jsonl", JSONObject()
+            .put("t", System.currentTimeMillis()).put("e", e).put("y", y).put("src", "user")
+            .put("app", rec.optString("app")).put("key", "alert:$id").toString())
+        }
+        true
       }
     }
-    val rec = found ?: return false
-    Store.writeLines(ctx, "alerts.jsonl", out)
-    val e = rec.optString("e")
-    if (e.isNotEmpty()) {
-      Store.appendLine(ctx, "queue.jsonl", JSONObject()
-        .put("t", System.currentTimeMillis()).put("e", e).put("y", y).put("src", "user")
-        .put("app", rec.optString("app")).put("key", "alert:$id").toString())
-    }
-    ScreenWatchService.emit("onFeedback", mapOf("id" to id, "y" to y))
-    return true
+    if (ok) ScreenWatchService.emit("onFeedback", mapOf("id" to id, "y" to y))
+    return ok
   }
 }

@@ -58,6 +58,18 @@ export function currentHead(): ReturnType<typeof effective> | null {
   return eff;
 }
 
+// 모델이 준비되거나 새 버전으로 바뀌면 head.json을 바로 써 둬요.
+// 안드로이드 감시 서비스는 이 파일이 있어야 살펴보기 시작해요(없으면 화면 구석에 'AI 모델을 받아 주세요').
+let synced = '';
+export function syncHead(): void {
+  try {
+    const g = global();
+    if (!g) { synced = ''; return; }
+    if (g.version === synced && store.file('head.json')?.exists) return;
+    if (currentHead()) synced = g.version;
+  } catch { /* 못 쓰면 다음에 모델 상태가 바뀔 때 다시 써요 */ }
+}
+
 export function learnedCount(): number {
   const g = global();
   return g ? load(g).buf.length : 0;

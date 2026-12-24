@@ -117,7 +117,7 @@ export function combine({ meta, ai, aiNote = '', kind = 'image', duration = 0, t
   else if (level === 'sus') sub = (looked && ai!.ai_score >= 60 && ai!.ai_signs[0]) || items.find(i => i.tone === 'amber')?.text || 'AI가 자주 틀리는 부분이 보여요.';
   else if (ai && ai.model === false) sub = '폰 안 AI 모델을 아직 받지 않아서 장면은 살펴보지 못했어요. 진짜라는 뜻은 아니에요.';
   else if (!ai) sub = '장면 분석을 하지 못해서, AI로 만들었는지는 판단하기 어려워요.';
-  else if (ai.ai_score >= 40) sub = '조금 이상한 점은 있지만 AI라고 하기엔 부족해요. 진짜라는 뜻은 아니에요.';
+  else if (ai.ai_score >= 40) sub = 'AI인지 아닌지 가르기 어려운 장면이에요. 진짜라는 뜻은 아니에요. 출처를 한 번 더 확인해 보세요.';
   else sub = '진짜라는 뜻은 아니에요. 요즘 AI는 흔적 없이도 만들 수 있어요.';
 
   let scam: Verdict['scam'] = null;
@@ -131,8 +131,10 @@ export function combine({ meta, ai, aiNote = '', kind = 'image', duration = 0, t
     ? times.map((t, i) => ({ t, score: ai?.frames?.[i]?.score ?? null, sign: ai?.frames?.[i]?.sign ?? '' }))
     : [];
 
+  const unsure = level === 'none' && looked && !!ai && ai.ai_score >= 40;
   const title = labelled ? 'AI로 만들었다는 표시가 보여요'
     : level === 'none' && !looked ? '파일 기록에는 AI 흔적이 없어요'
+    : unsure ? '판단이 어려워요'
     : LEVELS[level].title;
 
   return {

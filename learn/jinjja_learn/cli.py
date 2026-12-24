@@ -139,20 +139,28 @@ def cmd_train(a):
               "groups": res["groups"], "n_train": int((split == "train").sum()), "n_contrib": int(len(yc)), "version": version}
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     m = res["metrics"]
-    print(f"[학습] {spec['id']} AUC {m['auc']} 정확도 {m['acc']} 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
+    print(f"[학습] {spec['id']} AUC {m['auc']} 정확도 {m['acc']} 답한 것 정확도 {m.get('decisive_acc')} (답한 비율 {m.get('coverage')}) 알림 기준 {res['thr']['ai']} (오경보 {m['fpr_ai']}, 잡아냄 {m['tpr_ai']})")
 
 
 def cmd_select(a):
-    best = None
+    """점수(AUC)가 가장 좋은 후보를 고르되, 0.01 안쪽으로 비슷하면 폰에서 가벼운(cost가 작은) 쪽을 골라요."""
+    reps = []
     for rep in sorted(Path(a.heads).glob("*/report.json")):
         r = json.loads(rep.read_text())
-        key = (r["metrics"]["auc"], -r["backbone"]["bytes"])
-        if best is None or key > best[0]:
-            best = (key, rep.parent)
-    if best is None:
+        reps.append((float(r["metrics"]["auc"]), float(r["backbone"].get("cost", 1.0)), int(r["backbone"]["bytes"]), rep.parent))
+    if not reps:
         sys.exit("학습된 머리가 없어요.")
-    Path(a.out).write_text(json.dumps({"dir": str(best[1])}))
-    print(f"[선택] {best[1]}")
+    # 폰이 받기에 너무 큰 모델(8비트로 못 줄인 160MB 넘는 파일)은 다른 후보가 있으면 빼요.
+    small = [x for x in reps if x[2] <= 160_000_000]
+    if small:
+        reps = small
+    top = max(x[0] for x in reps)
+    near = [x for x in reps if x[0] >= top - 0.01]
+    best = min(near, key=lambda x: (x[1], -x[0], x[2]))
+    Path(a.out).write_text(json.dumps({"dir": str(best[3])}))
+    for x in reps:
+        print(f"[후보] {x[3].name}: AUC {x[0]}, 계산량 {x[1]}")
+    print(f"[선택] {best[3]}")
 
 
 def cmd_publish(a):
@@ -176,7 +184,14 @@ def cmd_publish(a):
     smaller = ""
     if old_backbone and old_backbone.get("bytes") and spec.get("bytes") and spec["bytes"] <= 0.8 * old_backbone["bytes"]:
         smaller = f"{old_backbone['bytes'] / 1e6:.0f}MB → {spec['bytes'] / 1e6:.0f}MB"
-    ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller)
+    upgrade = ""
+    if cur and (cur / "head.json").exists() and "low" in report.get("thr", {}):
+        try:
+            if "low" not in json.loads((cur / "head.json").read_text()).get("thr", {}):
+                upgrade = "'판단이 어려워요' 구간을 더했어요(답한 것 중 90% 이상 맞게)."
+        except Exception:
+            pass
+    ok, reason = train.gate(old_m, new_m, state_new, smaller=smaller, upgrade=upgrade)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     backbone_changed = not old_backbone or old_backbone["sha256"] != spec["sha256"]
@@ -189,7 +204,7 @@ def cmd_publish(a):
         backbone_url = old_backbone["url"] if not backbone_changed else pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
         head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
         man = pack.manifest(report["version"], spec, backbone_url, head_url, backbones.sha256(sel / "head.json"), len(head_bytes),
-                            notes=f"AUC {new_m['auc']}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}")
+                            notes=f"AUC {new_m['auc']}, 답한 것 정확도 {new_m.get('decisive_acc')}, 답한 비율 {new_m.get('coverage')}, 알림 오경보 {new_m['fpr_ai']}, 잡아냄 {new_m['tpr_ai']}")
         (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
         decision["backbone_path"] = spec["path"] if backbone_changed else None
     (out / "decision.json").write_text(json.dumps(decision, ensure_ascii=False, indent=2))
@@ -199,7 +214,7 @@ def cmd_publish(a):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="jinjja_learn")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("export"); s.add_argument("--names", default="dinov2-small,clip-b32"); s.add_argument("--out", default="work/backbones"); s.add_argument("--no-quantize", action="store_true"); s.set_defaults(f=cmd_export)
+    s = sub.add_parser("export"); s.add_argument("--names", default="clip-b32,clip-b16"); s.add_argument("--out", default="work/backbones"); s.add_argument("--no-quantize", action="store_true"); s.set_defaults(f=cmd_export)
     s = sub.add_parser("embed"); s.add_argument("--backbone", required=True); s.add_argument("--sources", default="datasets.json"); s.add_argument("--out", required=True); s.add_argument("--augment", type=float, default=0.5); s.add_argument("--seed", type=int, default=0); s.add_argument("--threads", type=int, default=0); s.set_defaults(f=cmd_embed)
     s = sub.add_parser("spec"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--out", required=True); s.set_defaults(f=cmd_spec)
     s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)

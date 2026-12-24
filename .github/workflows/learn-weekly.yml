@@ -70,7 +70,7 @@ jobs:
               d = json.load(open(p))
               n = d.get("new") or {}
               lines.append(f"- 배포: {'함' if d['publish'] else '안 함'} ({d['reason']})")
-              lines.append(f"- 시험 점수: AUC {n.get('auc')}, 알림 오경보 {n.get('fpr_ai')}, 잡아냄 {n.get('tpr_ai')}")
+              lines.append(f"- 시험 점수: AUC {n.get('auc')}, 답한 것 정확도 {n.get('decisive_acc')}, 답한 비율 {n.get('coverage')}, 알림 오경보 {n.get('fpr_ai')}, 잡아냄 {n.get('tpr_ai')}")
           else:
               lines.append("- 이번에는 배포 판단까지 가지 않았어요(첫 모델이 없거나 중간에 멈췄어요).")
           open("learn/STATUS.md", "w").write("\n".join(lines) + "\n")

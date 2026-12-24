@@ -6,16 +6,22 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 // 자바스크립트에서 부르는 기능 (app/modules/jinjja-native/index.ts)
+// 항상 살펴보기는 다른 프로세스(:watch)에서 돌아서, 상태·끄기는 파일(watch.json, stop.flag)로 주고받아요.
 class JinjjaNativeModule : Module() {
   private val ctx: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  private val main = Handler(Looper.getMainLooper())
 
   override fun definition() = ModuleDefinition {
     Name("JinjjaNative")
@@ -23,6 +29,7 @@ class JinjjaNativeModule : Module() {
     Events("onAlert", "onMonitor", "onFeedback", "onLearn")
 
     OnCreate {
+      try { Diag.install(ctx, "app") } catch (ex: Throwable) {}
       ScreenWatchService.listener = { name, body ->
         try { sendEvent(name, body) } catch (ex: Throwable) {}
       }
@@ -37,28 +44,43 @@ class JinjjaNativeModule : Module() {
       Uri.fromFile(Store.dir(ctx)).toString().trimEnd('/') + "/"
     }
 
-    // model.onnx + model.json을 다시 읽어요.
+    // 받아 둔 모델 파일이 제대로 있는지만 봐요. 큰 모델은 처음 검사할 때 메모리에 올려요(앱이 빨리 켜져요).
     AsyncFunction("loadModel") {
-      val ok = try { Detector.ensure(Store.dir(ctx), force = true) } catch (ex: Exception) { throw CodedException("model_failed", ex.message, ex) }
-      mapOf("ok" to ok, "dim" to Detector.dim())
+      val dim = Detector.check(Store.dir(ctx))
+      mapOf("ok" to (dim > 0), "dim" to dim, "error" to Detector.lastError)
     }
 
     // 사진 → 요약값(길이 1). rect: [x, y, w, h] 비율, 없으면 전체 가운데 정사각형
     AsyncFunction("embed") { uri: String, rect: List<Double>? ->
-      if (!Detector.ensure(Store.dir(ctx))) throw CodedException("no_model", "AI 모델이 아직 없어요.", null)
-      val bmp = Decode.load(ctx, uri)
       try {
+        if (!Detector.ensure(Store.dir(ctx))) throw CodedException("no_model", "AI 모델을 아직 쓸 수 없어요. ${Detector.lastError}".trim(), null)
+        val (px, w, h) = Decode.pixelsOf(ctx, uri)
         val r = rect?.takeIf { it.size == 4 }?.map { it.toFloat() }?.toFloatArray()
-        Detector.embed(Decode.pixels(bmp), bmp.width, bmp.height, r).map { it.toDouble() }
-      } finally {
-        bmp.recycle()
+        Detector.embed(px, w, h, r).map { it.toDouble() }
+      } catch (e: CodedException) {
+        throw e
+      } catch (e: OutOfMemoryError) {
+        Decode.forget()
+        throw CodedException("memory", "사진이 너무 커서 메모리가 모자라요.", null)
+      } catch (e: Throwable) {
+        throw CodedException("embed_failed", e.message ?: e.toString(), null)
       }
+    }
+
+    // 검사가 끝나면 기억해 둔 사진을 놓아줘요.
+    Function("forgetImage") {
+      Decode.forget()
+      true
     }
 
     // 사진 속 글자(줄 단위)
     AsyncFunction("readText") { uri: String ->
-      val bmp = Decode.load(ctx, uri, 2048)
-      try { TextReader.lines(bmp) } finally { bmp.recycle() }
+      try {
+        val bmp = Decode.load(ctx, uri, 2048)
+        try { TextReader.lines(bmp) } finally { bmp.recycle() }
+      } catch (e: Throwable) {
+        emptyList<String>()
+      }
     }
 
     // 항상 살펴보기는 안드로이드 11부터 돼요(접근성으로 화면 한 장 보기).
@@ -68,7 +90,8 @@ class JinjjaNativeModule : Module() {
     Function("watchEnabled") { ScreenWatchService.enabled(ctx) }
 
     // 휴대폰 설정의 접근성 화면을 열어요. 몇몇 휴대폰은 목록에서 진짜일까를 바로 표시해 줘요.
-    Function("openWatchSettings") {
+    // guide: 설정 화면 위에 잠깐 띄울 안내 문구(무엇을 누르면 되는지)
+    Function("openWatchSettings") { guide: String? ->
       val key = ComponentName(ctx, ScreenWatchService::class.java).flattenToString()
       val args = Bundle()
       args.putString(":settings:fragment_args_key", key)
@@ -78,33 +101,71 @@ class JinjjaNativeModule : Module() {
         .putExtra(":settings:show_fragment_args", args)
       try {
         ctx.startActivity(i)
+        toast(guide)
         true
       } catch (ex: Exception) {
         false
       }
     }
 
-    // 앱에서 끄기: 접근성 서비스가 스스로 꺼져요.
-    Function("stopWatch") {
-      val s = ScreenWatchService.instance
-      if (s != null) {
-        s.disableSelf()
+    // 앱 정보 화면(⋮ → 제한된 설정 허용)을 열어요.
+    Function("openAppInfo") { guide: String? ->
+      val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.getPackageName()))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      try {
+        ctx.startActivity(i)
+        toast(guide)
         true
-      } else {
+      } catch (ex: Exception) {
         false
       }
     }
 
+    // 앱에서 끄기: 끄기 요청을 파일에 남기면, 살펴보기가 몇 초 안에 스스로 꺼져요.
+    Function("stopWatch") {
+      Store.writeText(ctx, "stop.flag", System.currentTimeMillis().toString())
+      true
+    }
+
     Function("monitorState") {
+      val enabled = ScreenWatchService.enabled(ctx)
+      val j = Store.readJson(ctx, "watch.json")
+      val pid = j?.optInt("pid", 0) ?: 0
+      val alive = j != null && j.optBoolean("running", false) && Diag.alive(ctx, pid, ctx.getPackageName() + ":watch")
       mapOf(
-        "running" to ScreenWatchService.running,
-        "enabled" to ScreenWatchService.enabled(ctx),
-        "reason" to ScreenWatchService.reason,
-        "since" to ScreenWatchService.since.toDouble(),
-        "scans" to ScreenWatchService.scans,
-        "alerts" to ScreenWatchService.alerts,
+        "running" to (enabled && alive),
+        "enabled" to enabled,
+        "reason" to (j?.optString("reason", "") ?: ""),
+        "since" to (j?.optLong("since", 0L) ?: 0L).toDouble(),
+        "scans" to (j?.optInt("scans", 0) ?: 0),
+        "alerts" to (j?.optInt("alerts", 0) ?: 0),
+        "model" to (j?.optString("model", "") ?: ""),
       )
     }
+
+    // 어디서 설치했는지(APK로 깔면 안드로이드 13부터 '제한된 설정'이 나와요)
+    Function("installInfo") {
+      var installer: String? = null
+      try {
+        installer = if (Build.VERSION.SDK_INT >= 30) {
+          ctx.getPackageManager().getInstallSourceInfo(ctx.getPackageName()).getInstallingPackageName()
+        } else {
+          @Suppress("DEPRECATION")
+          ctx.getPackageManager().getInstallerPackageName(ctx.getPackageName())
+        }
+      } catch (e: Throwable) {
+      }
+      val stores = setOf("com.android.vending", "com.sec.android.app.samsungapps", "com.google.android.feedback")
+      mapOf(
+        "installer" to (installer ?: ""),
+        "sideloaded" to (installer == null || installer !in stores),
+        "sdk" to Build.VERSION.SDK_INT,
+        "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+      )
+    }
+
+    // since(밀리초) 이후에 앱이나 살펴보기가 문제로 끝난 기록(JSON 배열 글자)
+    Function("problems") { since: Double -> Diag.problems(ctx, since.toLong()) }
 
     // 알림 기록(JSON 줄 묶음)
     Function("readAlerts") { Store.readLines(ctx, "alerts.jsonl").joinToString("\n") }
@@ -115,9 +176,18 @@ class JinjjaNativeModule : Module() {
     AsyncFunction("feedback") { id: String, y: Int -> Feedback.apply(ctx, id, y) }
 
     Function("clearAlerts") {
-      Store.writeLines(ctx, "alerts.jsonl", emptyList())
-      Store.file(ctx, "thumbs").listFiles()?.forEach { it.delete() }
+      Store.locked(ctx) {
+        Store.rawWriteLines(ctx, "alerts.jsonl", emptyList())
+        Store.file(ctx, "thumbs").listFiles()?.forEach { it.delete() }
+      }
       true
     }
+  }
+
+  private fun toast(text: String?) {
+    if (text.isNullOrBlank()) return
+    val app = ctx.getApplicationContext() ?: ctx
+    // 설정 화면이 열린 뒤에 보이도록 조금 기다렸다가 띄워요.
+    main.postDelayed({ try { Toast.makeText(app, text, Toast.LENGTH_LONG).show() } catch (e: Throwable) {} }, 600L)
   }
 }

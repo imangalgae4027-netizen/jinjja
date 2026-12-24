@@ -1,10 +1,11 @@
 // App.tsx — 진짜일까 앱 (모두 휴대폰 안에서, 무료)
-// 안드로이드: 한 번 켜 두면 어떤 앱을 보든 화면을 계속 살펴보고, 화면 구석 표시와 알림으로 알려요(MonitorCard).
+// 첫 화면: ① 항상 살펴보기 상태 카드(안드로이드) ② 사진·영상 직접 검사 ③ 최근 알림 ④ 설정과 정보
 // 직접 검사: 사진·영상 고르기(또는 다른 앱에서 '공유'로 보내기)
 //   → ① 파일 기록 검사 → ② 장면 뽑기 → ③ 폰 안 AI 모델 + 글자 읽기 → ④ 판정 합치기 → ⑤ 결과
 //   → 확실한 정답이 있으면 이 폰의 AI가 스스로 배워요.
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+// 어떤 오류가 나도 앱이 꺼지지 않게: 화면 오류는 Safe가, 그 밖의 오류는 errors.ts가 받아서 기록해요.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Linking as RNLinking, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -16,23 +17,32 @@ import { Native, type MonitorState } from './modules/jinjja-native';
 import { inspectFile } from './src/media/reader';
 import { imageShots, videoShots, type Shot } from './src/media/frames';
 import { analyzeShots, teachSet, type Analysis } from './src/ai/analyze';
-import { flushContrib, learn, syncFromMonitor } from './src/ai/learn';
-import { MODEL_URL, checkForUpdate, getModelState, loadLocal, onModelState, type ModelState } from './src/ai/models';
-import { monitorAvailable, monitorState, readAlerts, writeConfig, type Alert } from './src/ai/monitor';
+import { installGlobalHandler, onFatal, record, safely } from './src/ai/errors';
+import { flushContrib, learn, syncFromMonitor, syncHead } from './src/ai/learn';
+import { MODEL_URL, checkForUpdate, getModelState, installPending, loadLocal, onModelState, type ModelState } from './src/ai/models';
+import {
+  GUIDE_RESTART, giveConsent, markProblemsSeen, monitorAvailable, monitorState, newProblems, notificationsAllowed, openAppInfo,
+  openWatchSettings, problemText, readAlerts, restrictedLikely, startMonitoring, stopMonitoring, writeConfig, type Alert, type Problem,
+} from './src/ai/monitor';
 import { combine, shareText, speechText, type Verdict } from './src/core/judge';
 import type { MetaResult } from './src/core/detect';
 import { privacyUrl } from './src/core/links';
-import { usePalette, type Palette } from './src/ui/theme';
+import { shadow, usePalette, type Palette } from './src/ui/theme';
 import { ResultCard } from './src/ui/ResultCard';
 import { WorkCard, type Steps } from './src/ui/WorkCard';
-import { ModelCard } from './src/ui/ModelCard';
-import { AlertList, MonitorCard } from './src/ui/MonitorCard';
+import { AlertList } from './src/ui/Alerts';
+import { ConsentModal, ProblemCard, StatusCard, phaseOf } from './src/ui/Home';
+import { Settings } from './src/ui/Settings';
+import { Safe } from './src/ui/Safe';
+
+installGlobalHandler();
 
 // Expo Go 앱으로 시험할 때는 '공유로 보내기'(네이티브 기능)를 끄고, 고르기만 써요.
 const IN_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 
 // 개인정보 처리방침(앱 안에서도 열 수 있어야 해요)
 const PRIVACY_URL = privacyUrl(process.env.EXPO_PUBLIC_PRIVACY_URL, MODEL_URL);
+const VERSION = Constants.expoConfig?.version ?? '';
 
 type Picked = { uri: string; name: string; mime: string; width?: number | null; height?: number | null; durationMs?: number | null };
 type Phase =
@@ -40,26 +50,40 @@ type Phase =
   | { kind: 'working'; name: string; steps: Steps }
   | { kind: 'result'; r: Verdict; thumbs: string[]; an: Analysis | null; auto: string };
 
-// 처음 화면에 보이는 예시 결과
-const EXAMPLE: Verdict = {
-  v: 1, level: 'sus', tone: 'amber', title: 'AI로 만든 흔적이 보여요', sub: '폰 안 AI 판별 모델이 AI로 만든 사진·영상과 비슷하다고 봐요.',
-  scam: { level: 'danger', reasons: ['투자나 주식·코인을 권해요', '전화나 카톡으로 연락하라고 해요', '"오늘만", "선착순"처럼 재촉해요'] },
-  kind: 'video', duration: 24, name: '예시 영상',
-  frames: [
-    { t: 2, score: 18, sign: '' }, { t: 7, score: 34, sign: '' },
-    { t: 12, score: 78, sign: 'AI 흔적이 많이 보여요.' }, { t: 17, score: 71, sign: 'AI 흔적이 많이 보여요.' },
-    { t: 22, score: 44, sign: '' },
-  ],
-  meta: { items: [{ tone: 'info', text: '파일 안에 AI 관련 기록이 없어요. 카톡으로 주고받거나 화면 녹화를 하면 이런 기록은 보통 지워져요.' }], tools: [] },
-  ai: { ai_score: 72, confidence: 'medium', ai_signs: ['폰 안 AI 판별 모델이 AI로 만든 사진·영상과 비슷하다고 봐요.', '5개 장면 중 2개에서 흔적이 높게 나왔어요.'], real_signs: [], text_seen: '', summary: 'AI로 만들었을 수 있어요. 한 번 더 확인해 보세요. 돈을 보내거나 앱을 깔기 전에 꼭 가족과 상의하세요.', labels: [], model: true, modelVersion: '' },
-  aiNote: '',
-};
-
 export default function App() {
+  const [gen, setGen] = useState(0);
+  const [fatal, setFatal] = useState('');
+  useEffect(() => { onFatal(msg => setFatal(msg)); return () => onFatal(null); }, []);
+  const restart = () => { setFatal(''); setGen(g => g + 1); };
   return (
     <SafeAreaProvider>
-      <Main />
+      <Safe key={gen} fallback={(msg, reset) => <Recover msg={msg} onRestart={() => { reset(); restart(); }} />}>
+        {fatal ? <Recover msg={fatal} onRestart={restart} /> : <Main />}
+      </Safe>
     </SafeAreaProvider>
+  );
+}
+
+// 오류가 나도 앱을 끄지 않고 보여 주는 화면
+function Recover({ msg, onRestart }: { msg: string; onRestart: () => void }) {
+  const p = usePalette();
+  return (
+    <SafeAreaView style={[s.safe, { backgroundColor: p.bg }]}>
+      <View style={s.recover}>
+        <Text style={[s.recoverTitle, { color: p.ink }]}>잠깐 문제가 생겼어요</Text>
+        <Text style={[s.body, { color: p.sub }]}>항상 살펴보기는 따로 돌아서 계속 살펴보고 있어요. 아래 버튼을 누르면 화면을 다시 불러와요.</Text>
+        <Pressable onPress={onRestart} style={({ pressed }) => [s.primary, { backgroundColor: p.acc }, pressed && s.pressed]} accessibilityRole="button">
+          <Text style={[s.primaryText, { color: p.on }]}>다시 불러오기</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => { Share.share({ message: `진짜일까 ${VERSION} 화면 오류\n${msg.slice(0, 3000)}` }).catch(() => {}); }}
+          style={({ pressed }) => [s.secondary, { borderColor: p.rule }, pressed && s.pressed]}
+          accessibilityRole="button"
+        >
+          <Text style={[s.secondaryText, { color: p.ink }]}>오류 내용 보내기</Text>
+        </Pressable>
+      </View>
+    </SafeAreaView>
   );
 }
 
@@ -72,48 +96,110 @@ function Main() {
   const [mon, setMon] = useState<MonitorState>(monitorState());
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [taught, setTaught] = useState<0 | 1 | null>(null);
-  const [tick, setTick] = useState(0);
+  const [notif, setNotif] = useState(true);
+  const [consent, setConsent] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [stopping, setStopping] = useState(0);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [, setTick] = useState(0);
   const busy = useRef(false);
   const ctl = useRef<AbortController | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
   const alertsY = useRef(0);
+  const enabledAt = useRef(0);
+  const restricted = useMemo(() => restrictedLikely(), []);
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent({ disabled: IN_EXPO_GO });
   const url = Linking.useURL();
 
-  // 감시 서비스·학습 상태 새로 보기
+  // 감시 서비스·학습 상태 새로 보기(가벼워서 몇 초마다 해도 괜찮아요)
   const refresh = useCallback(() => {
-    syncFromMonitor();
-    setMon(monitorState());
+    safely('sync', () => { syncFromMonitor(); });
+    const st = monitorState();
+    if (st.enabled && !st.running) { if (!enabledAt.current) enabledAt.current = Date.now(); } else enabledAt.current = 0;
+    if (st.running) setTried(false);
+    setMon(st);
     setAlerts(readAlerts());
     setTick(t => t + 1);
   }, []);
 
-  // 처음 켤 때: 받아 둔 모델 불러오기 → 새 모델 확인(이틀에 한 번) → 감시 서비스가 모은 예시 배우기 → 익명 기여 보내기
+  // 처음 켤 때: 받아 둔 모델 확인 → 새 모델 확인(이틀에 한 번, 와이파이면 저절로 받기) → 예시 배우기 → 익명 기여 보내기
   useEffect(() => {
-    const off = onModelState(setModel);
+    // 모델이 준비되거나 바뀔 때마다 감시 서비스가 쓰는 판정 기준(head.json)도 바로 맞춰 둬요.
+    const off = onModelState(m => { setModel(m); syncHead(); });
     (async () => {
-      await loadLocal();
-      writeConfig();
-      refresh();
-      await checkForUpdate({ auto: true });
-      flushContrib();
+      try {
+        await loadLocal();
+        writeConfig();
+        refresh();
+        setProblems(newProblems());
+        notificationsAllowed().then(setNotif).catch(() => {});
+        await checkForUpdate({ auto: true });
+        flushContrib();
+      } catch (e) {
+        record('start', e);
+      }
     })();
-    const app = AppState.addEventListener('change', st => { if (st === 'active') { refresh(); flushContrib(); } });
+    const app = AppState.addEventListener('change', st => {
+      if (st === 'active') { refresh(); flushContrib(); notificationsAllowed().then(setNotif).catch(() => {}); }
+    });
     const subs = Native ? [
       Native.addListener('onAlert', refresh),
       Native.addListener('onFeedback', refresh),
       Native.addListener('onLearn', refresh),
       Native.addListener('onMonitor', refresh),
     ] : [];
-    return () => { off(); app.remove(); subs.forEach(s => s.remove()); };
+    return () => { off(); app.remove(); subs.forEach(x => x.remove()); };
   }, [refresh]);
 
-  // 알림·화면 구석 표시에서 앱을 열었을 때: jinjja://alert/<id> → 알림 기록, jinjja://monitor → 맨 위(항상 살펴보기)
+  // 앱이 앞에 있는 동안은 몇 초마다 상태를 봐요(설정에서 켜고 돌아오면 바로 '지켜보고 있어요'로 바뀌게).
+  useEffect(() => {
+    if (!monitorAvailable) return;
+    const t = setInterval(() => { if (AppState.currentState === 'active') refresh(); }, 2500);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  // 끄기를 누른 뒤 꺼질 때까지(최대 15초) '끄는 중'으로 보여요.
+  useEffect(() => {
+    if (stopping && (!mon.enabled || Date.now() - stopping > 15000)) setStopping(0);
+  }, [mon, stopping]);
+
+  // 알림·화면 구석 표시에서 앱을 열었을 때: jinjja://alert/<id> → 알림 기록, jinjja://monitor → 맨 위
   useEffect(() => {
     if (!url) return;
     if (url.includes('alert/')) setTimeout(() => scroll.current?.scrollTo({ y: Math.max(0, alertsY.current - 12), animated: true }), 400);
     else if (url.includes('monitor')) setTimeout(() => scroll.current?.scrollTo({ y: 0, animated: true }), 300);
   }, [url]);
+
+  const start = async () => {
+    if (starting) return;
+    setStarting(true);
+    try {
+      const m = getModelState();
+      if (!m.ready && !m.busy && !m.pending) checkForUpdate().catch(() => {});
+      const r = await startMonitoring();
+      if (r === 'consent') setConsent(true);
+      else if (r === 'access') setTried(true);
+      else if (r === 'stuck') openWatchSettings(GUIDE_RESTART);
+    } catch (e) {
+      record('start-monitor', e);
+    } finally {
+      setStarting(false);
+      refresh();
+    }
+  };
+
+  const agree = () => {
+    giveConsent();
+    setConsent(false);
+    setTimeout(start, 250);
+  };
+
+  const stop = () => {
+    stopMonitoring();
+    setStopping(Date.now());
+    setTimeout(refresh, 800);
+  };
 
   const run = useCallback(async (f: Picked) => {
     if (busy.current) return;
@@ -131,6 +217,7 @@ function Main() {
       setPhase({ kind: 'working', name, steps });
     };
     show({});
+    setTimeout(() => scroll.current?.scrollTo({ y: 0, animated: true }), 50);
     try {
       // ① 파일 기록
       let meta: MetaResult | null = null;
@@ -155,8 +242,8 @@ function Main() {
           ? '이 영상에서 장면을 뽑지 못했어요. 화면 녹화 파일(MP4)로 다시 해 주세요.'
           : '이 사진을 열지 못했어요. 캡처한 사진으로 다시 해 주세요.';
       }
-      const views = shots.filter(s => s.tile === 0);
-      const times = views.map(s => s.t ?? 0);
+      const views = shots.filter(x => x.tile === 0);
+      const times = views.map(x => x.t ?? 0);
       show({ frames: shots.length ? 'done' : 'fail', ai: shots.length ? 'doing' : 'fail' }, { frames: shots.length ? `${views.length}장` : '실패' });
 
       // ③ 폰 안 AI 분석
@@ -166,10 +253,12 @@ function Main() {
         try {
           an = await analyzeShots(kind, shots, (i, n) => show({}, { ai: `${i}/${n}` }), ctl.current.signal);
           if (ctl.current.signal.aborted) aiNote = '분석을 멈췄어요. 살펴본 장면까지만 보여 드려요.';
-        } catch {
+        } catch (e) {
+          record('analyze', e);
           aiNote = '폰 안 AI 분석이 중간에 멈췄어요. 다시 해 주세요.';
         } finally {
           ctl.current = null;
+          try { Native?.forgetImage?.(); } catch { /* 이미 놓았어요 */ }
         }
       }
       if (!Native) aiNote = aiNote || 'Expo Go 시험 앱이라 파일 기록만 살펴봤어요. 진짜일까 앱으로 설치하면 폰 안 AI가 장면도 살펴봐요.';
@@ -186,15 +275,19 @@ function Main() {
           auto = '파일 기록으로 AI라는 게 확실해서, 이 폰의 AI가 이 장면을 배웠어요.';
         } else if (an.ai.labels?.length) {
           teachSet(an, kind, 1).forEach(e => xs.push({ e, y: 1, src: 'platform' }));
-          auto = "화면의 AI 표시로 정답이 확실해서, 이 폰의 AI가 이 장면을 배웠어요.";
+          auto = '화면의 AI 표시로 정답이 확실해서, 이 폰의 AI가 이 장면을 배웠어요.';
         } else if (meta?.level === 'camera') {
           teachSet(an, kind, 0).forEach(e => xs.push({ e, y: 0, src: 'camera' }));
         }
         if (!xs.length) auto = '';
         // 결과를 먼저 보여 주고, 배우기(1초쯤 걸릴 수 있어요)는 바로 뒤에 해요.
-        setTimeout(() => { learn(xs); flushContrib(); setTick(t => t + 1); }, 60);
+        if (xs.length) setTimeout(() => safely('learn', () => { learn(xs); flushContrib(); setTick(t => t + 1); }), 60);
       }
-      setPhase({ kind: 'result', r, thumbs: isVideo ? views.map(s => s.uri) : [f.uri], an, auto });
+      setPhase({ kind: 'result', r, thumbs: isVideo ? views.map(x => x.uri) : [f.uri], an, auto });
+    } catch (e) {
+      record('run', e);
+      setPhase({ kind: 'idle' });
+      setNotice('검사하다 문제가 생겼어요. 다른 사진이나 영상으로 다시 해 주세요.');
     } finally {
       busy.current = false;
     }
@@ -214,11 +307,16 @@ function Main() {
 
   const pick = async () => {
     if (busy.current) return;
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 1, allowsEditing: false });
-    if (res.canceled || !res.assets?.length) return;
-    const a = res.assets[0];
-    const video = a.type === 'video';
-    run({ uri: a.uri, name: a.fileName ?? (video ? '영상' : '사진'), mime: a.mimeType ?? (video ? 'video/mp4' : 'image/jpeg'), width: a.width, height: a.height, durationMs: a.duration ?? null });
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 1, allowsEditing: false });
+      if (res.canceled || !res.assets?.length) return;
+      const a = res.assets[0];
+      const video = a.type === 'video';
+      run({ uri: a.uri, name: a.fileName ?? (video ? '영상' : '사진'), mime: a.mimeType ?? (video ? 'video/mp4' : 'image/jpeg'), width: a.width, height: a.height, durationMs: a.duration ?? null });
+    } catch (e) {
+      record('pick', e);
+      setNotice('사진·영상을 열지 못했어요. 다시 한 번 골라 주세요.');
+    }
   };
 
   const listen = (r: Verdict) => {
@@ -234,141 +332,129 @@ function Main() {
     if (phase.kind !== 'result' || !phase.an) return;
     const xs = teachSet(phase.an, phase.r.kind, y).map(e => ({ e, y, src: 'user' as const }));
     setTaught(y);
-    setTimeout(() => { learn(xs); flushContrib(); setTick(t => t + 1); }, 60);
+    setTimeout(() => safely('teach', () => { learn(xs); flushContrib(); setTick(t => t + 1); }), 60);
   };
 
-  const shown = phase.kind === 'result' ? phase.r : EXAMPLE;
+  const sendProblems = () => {
+    Share.share({ message: problemText(problems, `앱 버전 ${VERSION}`) }).catch(() => {});
+  };
+
+  const stuckMs = enabledAt.current ? Date.now() - enabledAt.current : 0;
+  const mphase = stopping ? 'stopping' : phaseOf(mon, stuckMs);
 
   return (
-    <SafeAreaView style={[s.safe, { backgroundColor: p.hero }]} edges={['top', 'left', 'right']}>
-      <StatusBar style="light" />
+    <SafeAreaView style={[s.safe, { backgroundColor: p.bg }]} edges={['top', 'left', 'right']}>
+      <StatusBar style="auto" />
       <ScrollView ref={scroll} style={{ backgroundColor: p.bg }} contentContainerStyle={s.scroll}>
-        <View style={[s.hero, { backgroundColor: p.hero }]}>
-          <Text style={s.brand} accessibilityRole="header">진짜일까</Text>
-          {monitorAvailable ? (
-            <>
-              <Text style={s.h1}>보고 있는 화면,{'\n'}진짜일까?</Text>
-              <Text style={s.lead}>켜 두면 유튜브·틱톡·인스타그램·카톡 등 어떤 앱을 보든, 화면 구석의 작은 표시가 AI 흔적을 계속 알려 드려요. 모두 휴대폰 안에서 살펴봐요.</Text>
-              <MonitorCard p={p} st={mon} onChanged={refresh} flush />
-              <Text style={s.section}>사진·영상을 직접 골라 검사하기</Text>
-              <Pressable onPress={pick} style={({ pressed }) => [s.pick, s.pick2, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="사진이나 영상 고르기">
-                <Text style={[s.pickText, s.pickText2]}>사진·영상 고르기</Text>
-              </Pressable>
-            </>
-          ) : (
-            <>
-              <Text style={s.h1}>이 사진·영상,{'\n'}진짜일까?</Text>
-              <Text style={s.lead}>고르시면 AI로 만들었는지, 돈을 노리는 내용인지 쉬운 말로 알려 드려요. 모두 휴대폰 안에서 살펴봐요.</Text>
-              <Pressable onPress={pick} style={({ pressed }) => [s.pick, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="사진이나 영상 고르기">
-                <Text style={s.pickText}>사진·영상 고르기</Text>
-              </Pressable>
-            </>
-          )}
-          <Text style={s.hint}>갤러리나 다른 앱에서 '공유'를 누르고 진짜일까를 골라도 바로 검사해요. 메신저로 받은 영상은 먼저 휴대폰에 저장해 주세요.</Text>
-          {notice ? <Text style={s.notice}>{notice}</Text> : null}
-          <View style={s.cardWrap}>
-            {phase.kind === 'working' ? (
-              <WorkCard p={p} name={phase.name} steps={phase.steps} onStop={phase.steps.ai === 'doing' ? () => ctl.current?.abort() : undefined} />
-            ) : (
-              <ResultCard
-                p={p}
-                r={shown}
-                thumbs={phase.kind === 'result' ? phase.thumbs : []}
-                example={phase.kind === 'idle'}
-                speaking={speaking}
-                onListen={() => listen(shown)}
-                onShare={() => share(shown)}
-                onAgain={pick}
-                canTeach={phase.kind === 'result' && !!phase.an?.embeds.length}
-                taught={taught}
-                autoLearned={phase.kind === 'result' ? phase.auto : ''}
-                onTeach={teach}
-              />
-            )}
+        <View style={s.header}>
+          <View style={[s.logo, { backgroundColor: p.acc }]}><Text style={[s.logoText, { color: p.on }]}>진</Text></View>
+          <View style={s.flex}>
+            <Text style={[s.brand, { color: p.ink }]} accessibilityRole="header">진짜일까</Text>
+            <Text style={[s.tag, { color: p.sub }]}>AI로 만든 사진·영상, 휴대폰이 먼저 알려 드려요</Text>
           </View>
         </View>
-        <ModelCard key={`m${tick}`} p={p} m={model} onChanged={refresh} />
+
+        <ProblemCard p={p} list={problems} onSend={sendProblems} onClose={() => { markProblemsSeen(); setProblems([]); }} />
+
+        {monitorAvailable ? (
+          <StatusCard
+            p={p} st={mon} phase={mphase} model={model} notif={notif} busy={starting} tried={tried && mphase === 'off'} restricted={restricted}
+            onStart={start} onStop={stop} onRestart={() => openWatchSettings(GUIDE_RESTART)}
+            onGetModel={() => { installPending().catch(() => {}); }}
+            onRetryModel={() => { checkForUpdate({ force: true }).catch(() => {}); }}
+            onNotif={() => { RNLinking.openSettings().catch(() => {}); }}
+            onAppInfo={() => { openAppInfo(); }}
+          />
+        ) : null}
+
+        <CheckCard p={p} primary={!monitorAvailable} onPick={pick} busy={phase.kind === 'working'} />
+        {notice ? <Text style={[s.notice, { backgroundColor: p.amberbg, color: p.ink }]}>{notice}</Text> : null}
+
+        {phase.kind === 'working' ? (
+          <View style={s.gap}>
+            <WorkCard p={p} name={phase.name} steps={phase.steps} onStop={phase.steps.ai === 'doing' ? () => ctl.current?.abort() : undefined} />
+          </View>
+        ) : phase.kind === 'result' ? (
+          <View style={s.gap}>
+            <ResultCard
+              p={p}
+              r={phase.r}
+              thumbs={phase.thumbs}
+              speaking={speaking}
+              onListen={() => listen(phase.r)}
+              onShare={() => share(phase.r)}
+              onAgain={pick}
+              canTeach={!!phase.an?.embeds.length}
+              taught={taught}
+              autoLearned={phase.auto}
+              onTeach={teach}
+            />
+          </View>
+        ) : null}
+
         {monitorAvailable ? (
           <View onLayout={e => { alertsY.current = e.nativeEvent.layout.y; }}>
             <AlertList p={p} alerts={alerts} onChanged={refresh} />
           </View>
         ) : null}
+
         {Platform.OS === 'ios' ? (
-          <View style={[s.iosNote, { backgroundColor: p.soft }]}>
+          <View style={[s.iosNote, shadow, { backgroundColor: p.card }]}>
             <Text style={[s.body, { color: p.ink }]}>아이폰은 운영체제가 다른 앱 화면을 자동으로 보지 못하게 막아 둬서, 영상은 화면 녹화 후 공유로 보내 검사해 주세요.</Text>
           </View>
         ) : null}
-        <About p={p} />
+
+        <Settings p={p} model={model} onChanged={refresh} monitor={monitorAvailable} privacyUrl={PRIVACY_URL} />
+        <Text style={[s.small, s.center, s.foot, { color: p.sub }]}>진짜일까 {VERSION} · 모두 휴대폰 안에서 살펴봐요</Text>
       </ScrollView>
+      <ConsentModal p={p} visible={consent} onAgree={agree} onCancel={() => setConsent(false)} />
     </SafeAreaView>
   );
 }
 
-const WAYS: [string, string][] = [
-  ['파일 기록', "파일 안에 'AI로 만들었다'는 기록(C2PA 등)이 있는지 봐요. 있으면 가장 확실해요."],
-  ['폰 안 AI 모델', '휴대폰 안의 AI 판별 모델이 장면마다 AI로 만든 사진·영상과 얼마나 비슷한지 봐요. 사진은 밖으로 보내지 않아요.'],
-  ['AI 표시 찾기', "화면에 'AI 정보'처럼 플랫폼이 붙인 표시가 있는지 글자를 읽어 확인해요."],
-  ['돈 얘기 확인', '화면 글자에 투자, 송금, 앱 설치 권유가 있으면 AI인지와 상관없이 알려 드려요.'],
-  ['스스로 배우기', '정답이 확실한 장면이 생길 때마다 이 폰의 AI가 배우고, 매주 새로 학습한 모델도 받아요.'],
-  ['가족과 상의', '결과를 자녀에게 보내 보세요. 마지막 안전장치예요.'],
-];
-
-function About({ p }: { p: Palette }) {
+// 사진·영상 직접 검사 카드
+function CheckCard({ p, primary, onPick, busy }: { p: Palette; primary: boolean; onPick: () => void; busy: boolean }) {
   return (
-    <View>
-      <View style={s.band}>
-        <Text style={[s.h2, { color: p.ink }]}>여섯 가지로 살펴봐요</Text>
-        <Text style={[s.body, { color: p.sub }]}>한 가지만 보면 틀리기 쉬워서, 여러 가지를 함께 봐요.</Text>
-        {WAYS.map(([t, d]) => (
-          <View key={t} style={[s.way, { backgroundColor: p.soft }]}>
-            <Text style={[s.wayTitle, { color: p.ink }]}>{t}</Text>
-            <Text style={[s.body, { color: p.sub }]}>{d}</Text>
-          </View>
-        ))}
-        <Text style={[s.honest, { color: p.acc }]}>어떤 방법도 100% 맞히지는 못해요. 그래서 진짜일까는 "진짜예요"라고 말하지 않아요.</Text>
-      </View>
-      <View style={[s.band, { backgroundColor: p.soft }]}>
-        <Text style={[s.h2, { color: p.ink }]}>알아 두세요</Text>
-        {[
-          '사진과 영상은 휴대폰 밖으로 나가지 않아요. 분석은 모두 휴대폰 안에서 해요.',
-          '링크는 아직 검사할 수 없어요. 영상은 화면 녹화를, 사진은 캡처를 해서 골라 주세요.',
-          '목소리가 AI인지는 아직 살펴보지 못해요.',
-          '사기가 의심되면 112(경찰), 1332(금융감독원), 118(한국인터넷진흥원)에 전화하세요.',
-        ].map(x => <Text key={x} style={[s.body, s.li, { color: p.ink }]}>• {x}</Text>)}
-        {PRIVACY_URL ? (
-          <Pressable onPress={() => { Linking.openURL(PRIVACY_URL).catch(() => {}); }} accessibilityRole="link" style={s.link}>
-            <Text style={[s.body, s.linkText, { color: p.acc }]}>개인정보 처리방침 보기</Text>
-          </Pressable>
-        ) : null}
-      </View>
+    <View style={[s.card, shadow, { backgroundColor: p.card }]}>
+      <Text style={[s.h2, { color: p.ink }]}>사진·영상 직접 검사</Text>
+      <Text style={[s.body, { color: p.sub }]}>갤러리에서 골라 검사해요. 다른 앱에서 '공유' → 진짜일까를 눌러도 돼요. 메신저로 받은 영상은 먼저 휴대폰에 저장해 주세요.</Text>
+      <Pressable
+        onPress={onPick}
+        disabled={busy}
+        style={({ pressed }) => [primary ? s.primary : s.secondary, primary ? { backgroundColor: p.acc } : { borderColor: p.acc }, pressed && s.pressed, busy && s.dim]}
+        accessibilityRole="button"
+        accessibilityLabel="사진이나 영상 고르기"
+      >
+        <Text style={[primary ? s.primaryText : s.secondaryText, { color: primary ? p.on : p.acc }]}>{busy ? '살펴보는 중…' : '사진·영상 고르기'}</Text>
+      </Pressable>
     </View>
   );
 }
 
 const s = StyleSheet.create({
   safe: { flex: 1 },
-  scroll: { paddingBottom: 32 },
-  hero: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 28 },
-  brand: { color: '#fff', fontSize: 22, fontWeight: '900', marginBottom: 18 },
-  h1: { color: '#fff', fontSize: 38, lineHeight: 44, fontWeight: '900', marginBottom: 14 },
-  lead: { color: 'rgba(255,255,255,0.92)', fontSize: 19, lineHeight: 29, marginBottom: 22 },
-  pick: { minHeight: 72, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  pressed: { opacity: 0.85, transform: [{ translateY: 2 }] },
-  pickText: { color: '#0b5d63', fontSize: 23, fontWeight: '900' },
-  pick2: { minHeight: 64, backgroundColor: 'transparent', borderWidth: 2, borderColor: '#fff' },
-  pickText2: { color: '#fff', fontSize: 21 },
-  section: { color: '#fff', fontSize: 21, fontWeight: '900', marginTop: 28, marginBottom: 12 },
-  hint: { color: 'rgba(255,255,255,0.85)', fontSize: 16, lineHeight: 24, marginTop: 14 },
-  notice: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.25)', fontSize: 17, lineHeight: 26, padding: 12, borderRadius: 12, marginTop: 12, overflow: 'hidden' },
-  cardWrap: { marginTop: 24 },
-  iosNote: { borderRadius: 18, padding: 18, marginHorizontal: 18, marginTop: 24 },
-  band: { paddingHorizontal: 18, paddingVertical: 28 },
-  h2: { fontSize: 28, fontWeight: '900', marginBottom: 6 },
+  flex: { flex: 1 },
+  scroll: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14, marginTop: 4 },
+  logo: { width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  logoText: { fontSize: 22, fontWeight: '900' },
+  brand: { fontSize: 24, fontWeight: '900' },
+  tag: { fontSize: 14, lineHeight: 20, marginTop: 1 },
+  card: { borderRadius: 24, padding: 18, marginTop: 16 },
+  h2: { fontSize: 21, fontWeight: '800', marginBottom: 6 },
   body: { fontSize: 17, lineHeight: 26 },
-  way: { borderRadius: 16, padding: 16, marginTop: 12 },
-  wayTitle: { fontSize: 20, fontWeight: '900', marginBottom: 4 },
-  honest: { fontSize: 22, lineHeight: 30, fontWeight: '900', marginTop: 22 },
-  li: { marginTop: 10 },
-  link: { marginTop: 18, minHeight: 44, justifyContent: 'center' },
-  linkText: { fontWeight: '700', textDecorationLine: 'underline' },
+  small: { fontSize: 15, lineHeight: 22 },
+  center: { textAlign: 'center', marginTop: 10 },
+  foot: { marginTop: 24 },
+  gap: { marginTop: 16 },
+  primary: { minHeight: 62, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginTop: 16, paddingHorizontal: 16 },
+  primaryText: { fontSize: 21, fontWeight: '800' },
+  secondary: { minHeight: 58, borderRadius: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 16, paddingHorizontal: 16 },
+  secondaryText: { fontSize: 19, fontWeight: '800' },
+  pressed: { opacity: 0.85 },
+  dim: { opacity: 0.6 },
+  notice: { fontSize: 16, lineHeight: 24, padding: 14, borderRadius: 16, marginTop: 12, overflow: 'hidden' },
+  iosNote: { borderRadius: 24, padding: 18, marginTop: 16 },
+  recover: { flex: 1, padding: 24, justifyContent: 'center' },
+  recoverTitle: { fontSize: 27, fontWeight: '800', marginBottom: 10 },
 });

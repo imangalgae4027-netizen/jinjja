@@ -26,6 +26,7 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
     const val LOW = 2  // AI 흔적 적어요
     const val SUS = 3  // AI 의심
     const val AI = 4   // AI 같아요, AI 표시 있어요
+    const val UNSURE = 5 // 판단이 어려워요
   }
 
   private val wm: WindowManager? = ctx.getSystemService(WindowManager::class.java)
@@ -134,6 +135,7 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
       SUS -> { bg = 0xEEF59E0B.toInt(); fg = 0xFF1F1300.toInt(); dc = 0xFF1F1300.toInt() }
       LOW -> { bg = 0xDD0F2A2E.toInt(); fg = 0xFFFFFFFF.toInt(); dc = 0xFF5EEAD4.toInt() }
       NONE -> { bg = 0xB3000000.toInt(); fg = 0xFFE5E7EB.toInt(); dc = 0xFF9CA3AF.toInt() }
+      UNSURE -> { bg = 0xDD1E293B.toInt(); fg = 0xFFFFFFFF.toInt(); dc = 0xFF93C5FD.toInt() }
       else -> { bg = 0x99000000.toInt(); fg = 0xFFD1D5DB.toInt(); dc = 0xFF6B7280.toInt() }
     }
     root?.setBackground(pill(bg))
@@ -175,6 +177,14 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
     private val slop = ViewConfiguration.get(ctx).getScaledTouchSlop()
 
     override fun onTouch(v: View, e: MotionEvent): Boolean {
+      try {
+        touch(v, e)
+      } catch (ex: Throwable) {
+      }
+      return true
+    }
+
+    private fun touch(v: View, e: MotionEvent) {
       when (e.getActionMasked()) {
         MotionEvent.ACTION_DOWN -> {
           downX = e.getRawX()
@@ -202,7 +212,6 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
           }
         }
       }
-      return true
     }
   }
 }

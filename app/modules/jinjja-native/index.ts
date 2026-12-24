@@ -3,7 +3,10 @@
 import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
 // running: 지금 돌고 있어요, enabled: 휴대폰 설정(접근성)에서 켜져 있어요
-export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number };
+// enabled인데 running이 아니면: 켜는 중이거나, 앱이 멈춘 뒤 안드로이드가 살펴보기를 멈춰 둔 거예요.
+export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number; model?: string };
+
+export type InstallInfo = { installer: string; sideloaded: boolean; sdk: number; device: string };
 
 type Events = {
   onAlert: (e: { id: string }) => void;
@@ -14,14 +17,18 @@ type Events = {
 
 export interface JinjjaNativeModule {
   dataDir(): string;
-  loadModel(): Promise<{ ok: boolean; dim: number }>;
+  loadModel(): Promise<{ ok: boolean; dim: number; error?: string }>;
   embed(uri: string, rect: number[] | null): Promise<number[]>;
+  forgetImage?(): boolean;
   readText(uri: string): Promise<string[]>;
   monitorSupported(): boolean;
   watchEnabled(): boolean;
-  openWatchSettings(): boolean;
+  openWatchSettings(guide?: string | null): boolean;
+  openAppInfo?(guide?: string | null): boolean;
   stopWatch(): boolean;
   monitorState(): MonitorState;
+  installInfo?(): InstallInfo;
+  problems?(since: number): string;
   readAlerts(): string;
   takeQueue(): string;
   feedback(id: string, y: number): Promise<boolean>;

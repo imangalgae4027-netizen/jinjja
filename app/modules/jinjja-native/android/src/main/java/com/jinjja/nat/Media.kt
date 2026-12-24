@@ -27,8 +27,9 @@ object Decode {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     open(ctx, uri).use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("사진을 읽을 수 없어요.")
+    // 긴 변이 maxSide 이하가 되도록 2배씩 줄여서 풀어요(큰 사진도 메모리를 적게 써요).
     var sample = 1
-    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+    while (max(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
     val opts = BitmapFactory.Options().apply {
       inSampleSize = sample
       inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -61,6 +62,36 @@ object Decode {
     val px = IntArray(bmp.width * bmp.height)
     bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
     return px
+  }
+
+  // 같은 사진을 조각마다 다시 풀지 않게, 마지막으로 푼 사진 한 장을 기억해요.
+  private val cacheLock = Any()
+  private var cacheUri: String? = null
+  private var cachePx: IntArray? = null
+  private var cacheW = 0
+  private var cacheH = 0
+
+  fun pixelsOf(ctx: Context, uriString: String, maxSide: Int = 2048): Triple<IntArray, Int, Int> = synchronized(cacheLock) {
+    val px = cachePx
+    if (uriString == cacheUri && px != null) return@synchronized Triple(px, cacheW, cacheH)
+    cacheUri = null
+    cachePx = null
+    val bmp = load(ctx, uriString, maxSide)
+    try {
+      val p = pixels(bmp)
+      cacheUri = uriString
+      cachePx = p
+      cacheW = bmp.width
+      cacheH = bmp.height
+      Triple(p, bmp.width, bmp.height)
+    } finally {
+      bmp.recycle()
+    }
+  }
+
+  fun forget() = synchronized(cacheLock) {
+    cacheUri = null
+    cachePx = null
   }
 
   // 같은 크기면 지난번 배열을 다시 써요(몇 초마다 큰 배열을 새로 만들지 않게).

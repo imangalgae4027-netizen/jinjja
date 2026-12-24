@@ -4,8 +4,9 @@
 import { b64ToBytes, b64ToF32, b64ToI8, dequantize } from './b64';
 
 export interface Thresholds {
-  sus: number; // 이 확률부터 '흔적이 보여요'(노란색)
-  ai: number;  // 이 확률부터 '강하게 의심'(알림)
+  sus: number;  // 이 확률부터 '흔적이 보여요'(노란색)
+  ai: number;   // 이 확률부터 '강하게 의심'(알림)
+  low?: number; // 이 확률 아래만 'AI 흔적 적어요'. low~sus는 '판단이 어려워요'(예전 모델에는 없어요)
 }
 
 export interface Head {
@@ -30,8 +31,9 @@ export function parseHead(json: unknown): Head {
   const w = b64ToF32(String(j.w ?? ''));
   if (w.length !== dim) throw new Error('판정 모델 가중치 길이가 맞지 않아요.');
   if (!isNum(j.b) || !isNum(j.T) || j.T <= 0) throw new Error('판정 모델 값이 이상해요.');
-  const sus = j.thr?.sus, ai = j.thr?.ai;
+  const sus = j.thr?.sus, ai = j.thr?.ai, low0 = j.thr?.low;
   if (!isNum(sus) || !isNum(ai) || !(sus > 0 && sus < ai && ai < 1)) throw new Error('판정 기준값이 이상해요.');
+  const low = isNum(low0) && low0 > 0 && low0 < sus ? low0 : undefined;
   for (let i = 0; i < w.length; i++) if (!Number.isFinite(w[i])) throw new Error('판정 모델에 잘못된 숫자가 있어요.');
 
   const anchors: Head['anchors'] = { e: [], y: [] };
@@ -52,7 +54,7 @@ export function parseHead(json: unknown): Head {
     version: String(j.version ?? ''),
     backbone: String(j.backbone ?? ''),
     dim, w, b: j.b, T: j.T,
-    thr: { sus, ai },
+    thr: low === undefined ? { sus, ai } : { sus, ai, low },
     anchors, metrics,
   };
 }
@@ -97,9 +99,12 @@ export interface NativeHead {
   T: number;
   thrSus: number;
   thrAi: number;
+  thrLow?: number;
 }
 
 export function toNative(h: Pick<Head, 'version' | 'dim' | 'w' | 'b' | 'T' | 'thr'>): NativeHead {
   // Float32는 유효숫자 9자리면 그대로 되살아나요.
-  return { format: 1, version: h.version, dim: h.dim, w: Array.from(h.w, v => Number(v.toPrecision(9))), b: h.b, T: h.T, thrSus: h.thr.sus, thrAi: h.thr.ai };
+  const out: NativeHead = { format: 1, version: h.version, dim: h.dim, w: Array.from(h.w, v => Number(v.toPrecision(9))), b: h.b, T: h.T, thrSus: h.thr.sus, thrAi: h.thr.ai };
+  if (h.thr.low !== undefined) out.thrLow = h.thr.low;
+  return out;
 }

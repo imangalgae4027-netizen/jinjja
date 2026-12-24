@@ -40,6 +40,9 @@ import kotlin.math.roundToInt
 // 느린 기기·절전 모드·뜨거울 때는 더 천천히 봐요.
 // 화면 사진은 메모리에서 바로 버려요. 알림을 띄운 장면만 작은 미리보기를 이 폰에 남겨요(밖으로 안 보내요).
 // 다른 앱을 대신 누르거나 조작하지 않아요(그런 기능은 아예 신청하지 않았어요).
+// 앱 화면과 다른 프로세스(:watch)에서 돌아요. 앱이 꺼져도 살펴보기는 계속되고, 메모리도 적게 써요.
+// 앱과는 파일로 이야기해요: 상태는 watch.json에 쓰고, 끄기 요청은 stop.flag로 받아요.
+// 어떤 오류가 나도 서비스가 죽지 않게 모든 일을 try로 감싸요(죽으면 안드로이드가 다시 켜 주지 않아요).
 class ScreenWatchService : AccessibilityService() {
   companion object {
     const val TAG = "JinjjaWatch"
@@ -100,6 +103,14 @@ class ScreenWatchService : AccessibilityService() {
   private var inferMs = 0L       // AI 한 번에 걸리는 시간(평균) — 느린 기기는 더 천천히 봐요
   private var quiet = 0          // 바뀐 게 없던 횟수
   private var pxBuf: IntArray? = null
+  private var lastSave = 0L
+
+  override fun onCreate() {
+    super.onCreate()
+    Diag.install(this, "watch")
+    // 글자 읽기(ML Kit)는 보통 앱 프로세스에서만 저절로 준비돼요. 이 프로세스에서도 준비해요.
+    try { com.google.mlkit.common.MlKit.initialize(this) } catch (e: Throwable) {}
+  }
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -108,31 +119,57 @@ class ScreenWatchService : AccessibilityService() {
     t.start()
     thread = t
     work = Handler(t.getLooper())
-    home = homeApps() + LAUNCHERS
-    reloadConfig()
-    badge = Badge(this) { openApp() }
+    try { home = homeApps() + LAUNCHERS } catch (e: Throwable) { home = LAUNCHERS }
+    try { reloadConfig() } catch (e: Throwable) {}
+    try { badge = Badge(this) { openApp() } } catch (e: Throwable) { badge = null; Log.w(TAG, "badge", e) }
     listenScreen()
     running = true
     reason = ""
     since = System.currentTimeMillis()
     scans = 0
     alerts = 0
+    Store.delete(this, "stop.flag")
+    saveState(true)
     emit("onMonitor", mapOf("running" to true, "reason" to ""))
     schedule(600)
   }
 
+  // 앱이 읽는 상태(다른 프로세스라서 파일로 알려요). 자주 쓰지 않게 10초에 한 번까지만.
+  private fun saveState(force: Boolean = false) {
+    val now = System.currentTimeMillis()
+    if (!force && now - lastSave < 10_000L) return
+    lastSave = now
+    try {
+      Store.writeText(this, "watch.json", JSONObject()
+        .put("running", running).put("pid", Process.myPid()).put("since", since)
+        .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
+        .put("model", Detector.lastError.take(300)).toString())
+    } catch (e: Throwable) {
+    }
+  }
+
+  // 앱에서 '끄기'를 누르면 stop.flag에 그 시각을 써요. 이 서비스가 켜진 뒤의 요청만 따라요.
+  private fun stopRequested(): Boolean {
+    val t = Store.readText(this, "stop.flag")?.trim()?.toLongOrNull() ?: return false
+    return t >= since
+  }
+
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    val e = event ?: return
-    if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-    val pkg = e.getPackageName()?.toString() ?: return
-    val cls = e.getClassName()?.toString() ?: ""
-    // 알림창·키보드는 그 아래 앱이 그대로예요. 우리 표시 창도 앱이 바뀐 게 아니에요.
-    if (pkg == "com.android.systemui" || cls.contains("SoftInputWindow")) return
-    if (pkg == getPackageName() && !cls.endsWith("Activity")) return
-    if (pkg != fg) {
-      fg = pkg
-      // 다른 앱으로 옮기면 기다리지 않고 바로 한 번 봐요.
-      work?.post { if (!inFlight) schedule(500L) }
+    try {
+      val e = event ?: return
+      if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+      val pkg = e.getPackageName()?.toString() ?: return
+      val cls = e.getClassName()?.toString() ?: ""
+      // 알림창·키보드는 그 아래 앱이 그대로예요. 우리 표시 창도 앱이 바뀐 게 아니에요.
+      if (pkg == "com.android.systemui" || cls.contains("SoftInputWindow")) return
+      if (pkg == getPackageName() && !cls.endsWith("Activity")) return
+      if (pkg != fg) {
+        fg = pkg
+        // 다른 앱으로 옮기면 기다리지 않고 바로 한 번 봐요.
+        work?.post { if (!inFlight) schedule(500L) }
+      }
+    } catch (ex: Throwable) {
+      Log.w(TAG, "event", ex)
     }
   }
 
@@ -158,10 +195,11 @@ class ScreenWatchService : AccessibilityService() {
     work = null
     val b = badge
     badge = null
-    main.post { b?.hide() }
+    main.post { try { b?.hide() } catch (e: Throwable) {} }
     screenReceiver?.let { r -> try { unregisterReceiver(r) } catch (ex: Exception) {} }
     screenReceiver = null
     if (instance === this) instance = null
+    saveState(true)
     if (was) emit("onMonitor", mapOf("running" to false, "reason" to why))
   }
 
@@ -194,11 +232,11 @@ class ScreenWatchService : AccessibilityService() {
     if (state == shownState && text == shownText) return
     shownState = state
     shownText = text
-    main.post { badge?.set(state, text) }
+    main.post { try { badge?.set(state, text) } catch (e: Throwable) {} }
   }
 
   private fun setVisible(on: Boolean) {
-    main.post { if (on) badge?.show() else badge?.hide() }
+    main.post { try { if (on) badge?.show() else badge?.hide() } catch (e: Throwable) {} }
   }
 
   private fun resting(app: String?): Boolean {
@@ -208,7 +246,25 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   private fun step() {
+    try {
+      stepInner()
+    } catch (e: Throwable) {
+      Log.w(TAG, "step", e)
+      inFlight = false
+      try { show(Badge.REST, "잠시 쉬는 중") } catch (x: Throwable) {}
+      schedule(cfg.intervalMs * 5)
+    }
+  }
+
+  private fun stepInner() {
     if (!running) return
+    if (stopRequested()) {
+      Store.delete(this, "stop.flag")
+      reason = "앱에서 껐어요."
+      try { disableSelf() } catch (e: Throwable) { shutdown("앱에서 껐어요.") }
+      return
+    }
+    saveState()
     if (inFlight) { schedule(cfg.intervalMs); return }
     reloadConfig()
     if (!interactive() || locked()) {
@@ -369,7 +425,13 @@ class ScreenWatchService : AccessibilityService() {
     // 화면 글자 읽기('AI 정보' 표시, 돈 얘기)는 새 장면에서만, 15초에 한 번까지만 해요.
     if (cfg.ocr && newScene && now - lastOcrAt >= cfg.ocrEveryMs) {
       lastOcrAt = now
-      val lines = try { TextReader.lines(bmp) } catch (ex: Exception) { emptyList<String>() }
+      // 글자 읽기에는 복사본을 넘겨요. 읽기가 늦게 끝나도 지운 사진을 건드리지 않게요.
+      val lines = try {
+        val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        if (copy == null) emptyList() else TextReader.lines(copy)
+      } catch (ex: Throwable) {
+        emptyList<String>()
+      }
       labels = cfg.findLabels(lines)
       flags = cfg.scamFlags(lines.joinToString("\n"))
       if (labels.isNotEmpty()) labelUntil = now + cfg.recheckMs
@@ -379,6 +441,7 @@ class ScreenWatchService : AccessibilityService() {
       labels.isNotEmpty() || now < labelUntil -> show(Badge.AI, "AI 표시 있어요")
       ema >= head.thrAi -> show(Badge.AI, "AI 같아요 · ${head.score(ema)}점")
       ema >= head.thrSus -> show(Badge.SUS, "AI 의심 · ${head.score(ema)}점")
+      ema >= head.thrLow -> show(Badge.UNSURE, "판단이 어려워요")
       else -> show(Badge.LOW, "AI 흔적 적어요")
     }
     if (labels.isNotEmpty()) {
@@ -388,7 +451,8 @@ class ScreenWatchService : AccessibilityService() {
         .put("app", app ?: "").put("key", "plat:" + java.lang.Long.toHexString(hash)).toString())
       emit("onLearn", mapOf("src" to "platform"))
     }
-    decide(app ?: "", p, labels, flags, e, bmp, head)
+    try { decide(app ?: "", p, labels, flags, e, bmp, head) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
+    saveState()
     return pace()
   }
 
@@ -433,7 +497,8 @@ class ScreenWatchService : AccessibilityService() {
     Store.appendLine(this, "alerts.jsonl", rec.toString())
     trimAlerts(now)
     alerts++
-    Notifier.alert(this, id, title, text)
+    saveState(true)
+    try { Notifier.alert(this, id, title, text) } catch (ex: Throwable) { Log.w(TAG, "notify", ex) }
     emit("onAlert", mapOf("id" to id))
   }
 
@@ -453,14 +518,17 @@ class ScreenWatchService : AccessibilityService() {
 
   // 알림 기록은 최근 50개, 14일까지만 남겨요.
   private fun trimAlerts(now: Long) {
-    val lines = Store.readLines(this, "alerts.jsonl")
-    val keep = lines.filter { l ->
-      try { now - JSONObject(l).optLong("t") < 14L * 86_400_000L } catch (ex: Exception) { false }
-    }.takeLast(50)
-    if (keep.size == lines.size) return
-    val kept = keep.mapNotNull { try { JSONObject(it).optString("thumb") } catch (ex: Exception) { null } }.toSet()
-    File(Store.dir(this), "thumbs").listFiles()?.forEach { f -> if ("thumbs/${f.getName()}" !in kept) f.delete() }
-    Store.writeLines(this, "alerts.jsonl", keep)
+    Store.locked(this) {
+      val lines = Store.rawReadLines(this, "alerts.jsonl")
+      val keep = lines.filter { l ->
+        try { now - JSONObject(l).optLong("t") < 14L * 86_400_000L } catch (ex: Exception) { false }
+      }.takeLast(50)
+      if (keep.size != lines.size) {
+        val kept = keep.mapNotNull { try { JSONObject(it).optString("thumb") } catch (ex: Exception) { null } }.toSet()
+        File(Store.dir(this), "thumbs").listFiles()?.forEach { f -> if ("thumbs/${f.getName()}" !in kept) f.delete() }
+        Store.rawWriteLines(this, "alerts.jsonl", keep)
+      }
+    }
   }
 
   private fun openApp() {
@@ -492,9 +560,12 @@ class ScreenWatchService : AccessibilityService() {
   private fun listenScreen() {
     val r = object : BroadcastReceiver() {
       override fun onReceive(c: Context, i: Intent) {
-        when (i.getAction()) {
-          Intent.ACTION_SCREEN_OFF -> setVisible(false)
-          Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> work?.post { if (!inFlight) schedule(300L) }
+        try {
+          when (i.getAction()) {
+            Intent.ACTION_SCREEN_OFF -> setVisible(false)
+            Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> work?.post { if (!inFlight) schedule(300L) }
+          }
+        } catch (e: Throwable) {
         }
       }
     }

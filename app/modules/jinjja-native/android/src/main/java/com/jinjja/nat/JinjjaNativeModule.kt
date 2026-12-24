@@ -96,11 +96,47 @@ class JinjjaNativeModule : Module() {
       )
     }
 
-    // 이 휴대폰에서 AI 엔진 점검(정해진 무늬 사진으로). 설치 뒤 한 번, 새 모델이 온 뒤 한 번 불러요.
+    // 이 휴대폰에서 AI 엔진 점검. 설치 뒤 한 번, 새 모델이 온 뒤 한 번 불러요(사진·화면은 쓰지 않아요).
+    //  1) 정해진 무늬로 AI 모델 계산  2) 앱이 그린 글자 그림으로 글자 읽기  3) 같은 그림 파일로 사진 열기 + AI 모델
     AsyncFunction("checkEngine") {
       val c = Engine.selfCheck(ctx, false)
-      mapOf("ok" to c.ok, "ms" to c.ms.toDouble(), "cos" to (if (c.cos.isNaN()) -1.0 else c.cos), "error" to c.error,
-        "cfg" to (Guard.peek(ctx)?.optInt("cfg", 0) ?: 0))
+      var ocr = ""
+      var photo = ""
+      if (c.ok) {
+        val f = java.io.File(ctx.getCacheDir(), "engine-check.png")
+        try {
+          val bmp = android.graphics.Bitmap.createBitmap(720, 220, android.graphics.Bitmap.Config.ARGB_8888)
+          val cv = android.graphics.Canvas(bmp)
+          cv.drawColor(android.graphics.Color.WHITE)
+          val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+          paint.setColor(android.graphics.Color.BLACK)
+          paint.setTextSize(64f)
+          cv.drawText("AI 생성 2468", 40f, 140f, paint)
+          java.io.FileOutputStream(f).use { out -> bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) }
+          bmp.recycle()
+          ocr = try {
+            val lines = Engine.readTextFile(ctx, f.absolutePath, false)
+            if (lines.any { it.contains("2468") }) "ok" else "읽은 글자: " + lines.joinToString(" / ").take(80)
+          } catch (e: Engine.Err) {
+            "${e.code}: ${e.message ?: ""}".take(160)
+          }
+          photo = try {
+            val e = Engine.embedUri(ctx, Uri.fromFile(f).toString(), null)
+            if (e.isNotEmpty() && e.all { !it.isNaN() }) "ok" else "계산 결과가 비었어요"
+          } catch (e: Engine.Err) {
+            "${e.code}: ${e.message ?: ""}".take(160)
+          }
+        } catch (e: Throwable) {
+          if (ocr.isEmpty()) ocr = e.toString().take(160)
+          if (photo.isEmpty()) photo = e.toString().take(160)
+        } finally {
+          try { Engine.forget(ctx) } catch (e: Throwable) {}
+          f.delete()
+        }
+      }
+      mapOf("ok" to (c.ok && (photo.isEmpty() || photo == "ok")), "ms" to c.ms.toDouble(), "cos" to (if (c.cos.isNaN()) -1.0 else c.cos),
+        "error" to (if (c.ok && photo.isNotEmpty() && photo != "ok") "photo: $photo" else c.error),
+        "ocr" to ocr, "photo" to photo, "cfg" to (Guard.peek(ctx)?.optInt("cfg", 0) ?: 0))
     }
 
     // '다시 해 보기': 엔진 기록을 지우고 처음 방식부터 다시 해요.

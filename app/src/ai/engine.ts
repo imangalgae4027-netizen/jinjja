@@ -6,7 +6,8 @@ import { Native } from '../../modules/jinjja-native';
 import { getModelState } from './models';
 import * as store from './store';
 
-export interface EngineCheck { key: string; ok: boolean; ms: number; cos: number; error: string; t: number }
+// ok: AI 모델 계산과 사진 열기가 됨, ocr: 글자 읽기 결과('ok' 또는 이유)
+export interface EngineCheck { key: string; ok: boolean; ms: number; cos: number; error: string; ocr?: string; photo?: string; t: number }
 
 const FILE = 'engine-check.json';
 let running = false;
@@ -26,7 +27,7 @@ export async function checkEngineOnce(force = false): Promise<EngineCheck | null
   let res: EngineCheck;
   try {
     const r = await Native.checkEngine();
-    res = { key, ok: !!r.ok, ms: Number(r.ms) || 0, cos: Number(r.cos), error: String(r.error ?? ''), t: Date.now() };
+    res = { key, ok: !!r.ok, ms: Number(r.ms) || 0, cos: Number(r.cos), error: String(r.error ?? ''), ocr: String(r.ocr ?? ''), photo: String(r.photo ?? ''), t: Date.now() };
   } catch (e) {
     res = { key, ok: false, ms: 0, cos: -1, error: String((e as Error)?.message ?? e), t: Date.now() };
   } finally {
@@ -38,6 +39,7 @@ export async function checkEngineOnce(force = false): Promise<EngineCheck | null
 
 export function engineCheckLine(c: EngineCheck | null): string {
   if (!c) return '';
-  if (c.ok) return `이 휴대폰 점검: 통과 · ${(c.ms / 1000).toFixed(1)}초${c.cos > 0 ? ` · 일치 ${c.cos.toFixed(4)}` : ''}`;
-  return `이 휴대폰 점검: 문제가 있어요 (${c.error.slice(0, 120)})`;
+  const ocr = c.ocr === 'ok' ? ' · 글자 읽기 통과' : c.ocr ? ` · 글자 읽기 문제(${c.ocr.slice(0, 60)})` : '';
+  if (c.ok) return `이 휴대폰 점검: 통과 · ${(c.ms / 1000).toFixed(1)}초${c.cos > 0 ? ` · 일치 ${c.cos.toFixed(4)}` : ''}${ocr}`;
+  return `이 휴대폰 점검: 문제가 있어요 (${c.error.slice(0, 120)})${ocr}`;
 }

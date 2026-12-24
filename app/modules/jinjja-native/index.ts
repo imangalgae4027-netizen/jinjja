@@ -34,7 +34,7 @@ export interface JinjjaNativeModule {
   problems?(since: number): string;
   engineState?(): EngineState;
   resetEngine?(): Promise<boolean>;
-  checkEngine?(): Promise<{ ok: boolean; ms: number; cos: number; error: string; cfg: number }>;
+  checkEngine?(): Promise<{ ok: boolean; ms: number; cos: number; error: string; ocr?: string; photo?: string; cfg: number }>;
   readAlerts(): string;
   takeQueue(): string;
   feedback(id: string, y: number): Promise<boolean>;

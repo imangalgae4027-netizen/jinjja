@@ -47,6 +47,8 @@ chk=""
 for i in $(seq 1 60); do sleep 4; chk=$(sh_ "cat $D/engine-check.json"); [ -n "$chk" ] && break; done
 echo "$chk" > "$OUT/engine-check.json"
 if echo "$chk" | grep -q '"ok":true'; then log "앱 AI 엔진 점검: 통과 $chk"; else log "앱 AI 엔진 점검: 실패 ${chk:-'(결과 없음)'}"; problems=$((problems+1)); fi
+if echo "$chk" | grep -q '"photo":"ok"'; then log "사진 열기 + AI 모델: 통과"; else log "사진 열기 + AI 모델: 실패"; problems=$((problems+1)); fi
+if echo "$chk" | grep -q '"ocr":"ok"'; then log "글자 읽기(ML Kit): 통과"; else log "글자 읽기(ML Kit): 실패 $(echo "$chk" | grep -o '"ocr":"[^"]*"')"; problems=$((problems+1)); fi
 sleep 3
 adb exec-out screencap -p > "$OUT/app.png" 2>/dev/null
 

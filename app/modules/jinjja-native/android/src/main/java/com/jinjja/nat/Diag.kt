@@ -67,6 +67,8 @@ object Diag {
           for (x in list) {
             val r = x.getReason()
             if (x.getTimestamp() <= since || r !in PROBLEMS) continue
+            // 뒤에서 쉬던 프로세스를 휴대폰이 메모리 정리로 끝낸 건 평범한 일이라 알리지 않아요(400 = 쉬는 중, 그 위는 더 뒤).
+            if (r == 3 && x.getImportance() >= 400) continue
             out.put(JSONObject()
               .put("t", x.getTimestamp())
               .put("process", x.getProcessName() ?: "")

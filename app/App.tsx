@@ -1,8 +1,8 @@
 // App.tsx — 진짜일까 앱 (모두 휴대폰 안에서, 무료)
-// 흐름: 사진·영상 고르기(또는 다른 앱에서 '공유'로 보내기)
+// 안드로이드: 한 번 켜 두면 어떤 앱을 보든 화면을 계속 살펴보고, 화면 구석 표시와 알림으로 알려요(MonitorCard).
+// 직접 검사: 사진·영상 고르기(또는 다른 앱에서 '공유'로 보내기)
 //   → ① 파일 기록 검사 → ② 장면 뽑기 → ③ 폰 안 AI 모델 + 글자 읽기 → ④ 판정 합치기 → ⑤ 결과
 //   → 확실한 정답이 있으면 이 폰의 AI가 스스로 배워요.
-// 안드로이드는 유튜브·인스타그램을 볼 때 자동으로 살펴보고 알림을 띄울 수 있어요(MonitorCard).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -18,7 +18,7 @@ import { imageShots, videoShots, type Shot } from './src/media/frames';
 import { analyzeShots, teachSet, type Analysis } from './src/ai/analyze';
 import { flushContrib, learn, syncFromMonitor } from './src/ai/learn';
 import { MODEL_URL, checkForUpdate, getModelState, loadLocal, onModelState, type ModelState } from './src/ai/models';
-import { monitorAvailable, monitorState, readAlerts, startMonitoring, type Alert } from './src/ai/monitor';
+import { monitorAvailable, monitorState, readAlerts, writeConfig, type Alert } from './src/ai/monitor';
 import { combine, shareText, speechText, type Verdict } from './src/core/judge';
 import type { MetaResult } from './src/core/detect';
 import { privacyUrl } from './src/core/links';
@@ -26,7 +26,7 @@ import { usePalette, type Palette } from './src/ui/theme';
 import { ResultCard } from './src/ui/ResultCard';
 import { WorkCard, type Steps } from './src/ui/WorkCard';
 import { ModelCard } from './src/ui/ModelCard';
-import { MonitorCard } from './src/ui/MonitorCard';
+import { AlertList, MonitorCard } from './src/ui/MonitorCard';
 
 // Expo Go 앱으로 시험할 때는 '공유로 보내기'(네이티브 기능)를 끄고, 고르기만 써요.
 const IN_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
@@ -76,6 +76,7 @@ function Main() {
   const busy = useRef(false);
   const ctl = useRef<AbortController | null>(null);
   const scroll = useRef<ScrollViewInstance>(null);
+  const alertsY = useRef(0);
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent({ disabled: IN_EXPO_GO });
   const url = Linking.useURL();
 
@@ -92,6 +93,7 @@ function Main() {
     const off = onModelState(setModel);
     (async () => {
       await loadLocal();
+      writeConfig();
       refresh();
       await checkForUpdate({ auto: true });
       flushContrib();
@@ -106,12 +108,12 @@ function Main() {
     return () => { off(); app.remove(); subs.forEach(s => s.remove()); };
   }, [refresh]);
 
-  // 알림에서 앱을 열었을 때: jinjja://monitor/restart → 다시 켜기, jinjja://alert/<id> → 알림 기록 보기
+  // 알림·화면 구석 표시에서 앱을 열었을 때: jinjja://alert/<id> → 알림 기록, jinjja://monitor → 맨 위(항상 살펴보기)
   useEffect(() => {
     if (!url) return;
-    if (url.includes('monitor/restart')) startMonitoring().then(refresh);
-    if (url.includes('alert/') || url.includes('monitor')) setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 400);
-  }, [url, refresh]);
+    if (url.includes('alert/')) setTimeout(() => scroll.current?.scrollTo({ y: Math.max(0, alertsY.current - 12), animated: true }), 400);
+    else if (url.includes('monitor')) setTimeout(() => scroll.current?.scrollTo({ y: 0, animated: true }), 300);
+  }, [url]);
 
   const run = useCallback(async (f: Picked) => {
     if (busy.current) return;
@@ -243,11 +245,25 @@ function Main() {
       <ScrollView ref={scroll} style={{ backgroundColor: p.bg }} contentContainerStyle={s.scroll}>
         <View style={[s.hero, { backgroundColor: p.hero }]}>
           <Text style={s.brand} accessibilityRole="header">진짜일까</Text>
-          <Text style={s.h1}>이 사진·영상,{'\n'}진짜일까?</Text>
-          <Text style={s.lead}>고르시면 AI로 만들었는지, 돈을 노리는 내용인지 쉬운 말로 알려 드려요. 모두 휴대폰 안에서 살펴봐요.</Text>
-          <Pressable onPress={pick} style={({ pressed }) => [s.pick, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="사진이나 영상 고르기">
-            <Text style={s.pickText}>사진·영상 고르기</Text>
-          </Pressable>
+          {monitorAvailable ? (
+            <>
+              <Text style={s.h1}>보고 있는 화면,{'\n'}진짜일까?</Text>
+              <Text style={s.lead}>켜 두면 유튜브·틱톡·인스타그램·카톡 등 어떤 앱을 보든, 화면 구석의 작은 표시가 AI 흔적을 계속 알려 드려요. 모두 휴대폰 안에서 살펴봐요.</Text>
+              <MonitorCard p={p} st={mon} onChanged={refresh} flush />
+              <Text style={s.section}>사진·영상을 직접 골라 검사하기</Text>
+              <Pressable onPress={pick} style={({ pressed }) => [s.pick, s.pick2, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="사진이나 영상 고르기">
+                <Text style={[s.pickText, s.pickText2]}>사진·영상 고르기</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={s.h1}>이 사진·영상,{'\n'}진짜일까?</Text>
+              <Text style={s.lead}>고르시면 AI로 만들었는지, 돈을 노리는 내용인지 쉬운 말로 알려 드려요. 모두 휴대폰 안에서 살펴봐요.</Text>
+              <Pressable onPress={pick} style={({ pressed }) => [s.pick, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="사진이나 영상 고르기">
+                <Text style={s.pickText}>사진·영상 고르기</Text>
+              </Pressable>
+            </>
+          )}
           <Text style={s.hint}>갤러리나 다른 앱에서 '공유'를 누르고 진짜일까를 골라도 바로 검사해요. 메신저로 받은 영상은 먼저 휴대폰에 저장해 주세요.</Text>
           {notice ? <Text style={s.notice}>{notice}</Text> : null}
           <View style={s.cardWrap}>
@@ -272,7 +288,11 @@ function Main() {
           </View>
         </View>
         <ModelCard key={`m${tick}`} p={p} m={model} onChanged={refresh} />
-        {monitorAvailable ? <MonitorCard p={p} st={mon} alerts={alerts} onChanged={refresh} /> : null}
+        {monitorAvailable ? (
+          <View onLayout={e => { alertsY.current = e.nativeEvent.layout.y; }}>
+            <AlertList p={p} alerts={alerts} onChanged={refresh} />
+          </View>
+        ) : null}
         {Platform.OS === 'ios' ? (
           <View style={[s.iosNote, { backgroundColor: p.soft }]}>
             <Text style={[s.body, { color: p.ink }]}>아이폰은 운영체제가 다른 앱 화면을 자동으로 보지 못하게 막아 둬서, 영상은 화면 녹화 후 공유로 보내 검사해 주세요.</Text>
@@ -335,6 +355,9 @@ const s = StyleSheet.create({
   pick: { minHeight: 72, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
   pressed: { opacity: 0.85, transform: [{ translateY: 2 }] },
   pickText: { color: '#0b5d63', fontSize: 23, fontWeight: '900' },
+  pick2: { minHeight: 64, backgroundColor: 'transparent', borderWidth: 2, borderColor: '#fff' },
+  pickText2: { color: '#fff', fontSize: 21 },
+  section: { color: '#fff', fontSize: 21, fontWeight: '900', marginTop: 28, marginBottom: 12 },
   hint: { color: 'rgba(255,255,255,0.85)', fontSize: 16, lineHeight: 24, marginTop: 14 },
   notice: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.25)', fontSize: 17, lineHeight: 26, padding: 12, borderRadius: 12, marginTop: 12, overflow: 'hidden' },
   cardWrap: { marginTop: 24 },

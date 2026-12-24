@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 항상 살펴보기(접근성) 설정: 앱이 바뀐 것만 알고, 화면 한 장 보기만 해요.
+     화면의 글자 구조를 읽거나(canRetrieveWindowContent) 대신 누르는(canPerformGestures) 기능은 꺼져 있어요. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/jinjja_watch_desc"
+    android:summary="@string/jinjja_watch_summary"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:notificationTimeout="200"
+    android:canRetrieveWindowContent="false"
+    android:canPerformGestures="false"
+    android:canTakeScreenshot="true"
+    android:isAccessibilityTool="false" />

@@ -1,25 +1,19 @@
 package com.jinjja.nat
 
-import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
-import androidx.core.content.ContextCompat
-import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
-import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
-// 자바스크립트에서 부르는 기능 (app/src/ai/native.ts)
+// 자바스크립트에서 부르는 기능 (app/modules/jinjja-native/index.ts)
 class JinjjaNativeModule : Module() {
-  private val requestCode = 7310
-  private var pending: Promise? = null
-
   private val ctx: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
@@ -29,16 +23,16 @@ class JinjjaNativeModule : Module() {
     Events("onAlert", "onMonitor", "onFeedback", "onLearn")
 
     OnCreate {
-      MonitorService.listener = { name, body ->
+      ScreenWatchService.listener = { name, body ->
         try { sendEvent(name, body) } catch (ex: Throwable) {}
       }
     }
 
     OnDestroy {
-      MonitorService.listener = null
+      ScreenWatchService.listener = null
     }
 
-    // 앱과 감시 서비스가 함께 쓰는 폴더 (file:// 주소, 끝에 /)
+    // 앱과 항상 살펴보기가 함께 쓰는 폴더 (file:// 주소, 끝에 /)
     Function("dataDir") {
       Uri.fromFile(Store.dir(ctx)).toString().trimEnd('/') + "/"
     }
@@ -67,64 +61,55 @@ class JinjjaNativeModule : Module() {
       try { TextReader.lines(bmp) } finally { bmp.recycle() }
     }
 
-    Function("monitorSupported") { Build.VERSION.SDK_INT >= 29 }
+    // 항상 살펴보기는 안드로이드 11부터 돼요(접근성으로 화면 한 장 보기).
+    Function("monitorSupported") { Build.VERSION.SDK_INT >= 30 }
 
-    Function("usageAccessGranted") { Apps.hasAccess(ctx) }
+    // 접근성에서 '진짜일까 자동 살펴보기'가 켜져 있는지
+    Function("watchEnabled") { ScreenWatchService.enabled(ctx) }
 
-    Function("openUsageAccessSettings") {
-      val i = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // 휴대폰 설정의 접근성 화면을 열어요. 몇몇 휴대폰은 목록에서 진짜일까를 바로 표시해 줘요.
+    Function("openWatchSettings") {
+      val key = ComponentName(ctx, ScreenWatchService::class.java).flattenToString()
+      val args = Bundle()
+      args.putString(":settings:fragment_args_key", key)
+      val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .putExtra(":settings:fragment_args_key", key)
+        .putExtra(":settings:show_fragment_args", args)
       try {
-        i.data = Uri.parse("package:" + ctx.packageName)
         ctx.startActivity(i)
+        true
       } catch (ex: Exception) {
-        ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        false
       }
     }
 
-    // 화면 녹화 허락 창을 띄우고, 허락하면 감시 서비스를 켜요. 허락하면 true
-    AsyncFunction("startMonitor") { promise: Promise ->
-      if (MonitorService.running) {
-        promise.resolve(true)
-        return@AsyncFunction
+    // 앱에서 끄기: 접근성 서비스가 스스로 꺼져요.
+    Function("stopWatch") {
+      val s = ScreenWatchService.instance
+      if (s != null) {
+        s.disableSelf()
+        true
+      } else {
+        false
       }
-      val act = appContext.currentActivity
-      if (act == null) {
-        promise.reject(CodedException("no_activity", "앱 화면이 보일 때 다시 눌러 주세요.", null))
-        return@AsyncFunction
-      }
-      val mpm = act.getSystemService(MediaProjectionManager::class.java)
-      if (mpm == null) {
-        promise.reject(CodedException("unsupported", "이 휴대폰은 화면 녹화를 지원하지 않아요.", null))
-        return@AsyncFunction
-      }
-      pending?.resolve(false)
-      pending = promise
-      act.startActivityForResult(mpm.createScreenCaptureIntent(), requestCode)
-    }.runOnQueue(Queues.MAIN)
-
-    Function("stopMonitor") {
-      try {
-        ctx.startService(Intent(ctx, MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
-      } catch (ex: Exception) {
-        MonitorService.instance?.stopFromOutside()
-      }
-      true
     }
 
     Function("monitorState") {
       mapOf(
-        "running" to MonitorService.running,
-        "reason" to MonitorService.reason,
-        "since" to MonitorService.since.toDouble(),
-        "scans" to MonitorService.scans,
-        "alerts" to MonitorService.alerts,
+        "running" to ScreenWatchService.running,
+        "enabled" to ScreenWatchService.enabled(ctx),
+        "reason" to ScreenWatchService.reason,
+        "since" to ScreenWatchService.since.toDouble(),
+        "scans" to ScreenWatchService.scans,
+        "alerts" to ScreenWatchService.alerts,
       )
     }
 
     // 알림 기록(JSON 줄 묶음)
     Function("readAlerts") { Store.readLines(ctx, "alerts.jsonl").joinToString("\n") }
 
-    // 감시 서비스가 모아 둔 '배울 예시'를 가져오고 비워요.
+    // 항상 살펴보기가 모아 둔 '배울 예시'를 가져오고 비워요.
     Function("takeQueue") { Store.takeText(ctx, "queue.jsonl") }
 
     AsyncFunction("feedback") { id: String, y: Int -> Feedback.apply(ctx, id, y) }
@@ -133,26 +118,6 @@ class JinjjaNativeModule : Module() {
       Store.writeLines(ctx, "alerts.jsonl", emptyList())
       Store.file(ctx, "thumbs").listFiles()?.forEach { it.delete() }
       true
-    }
-
-    OnActivityResult { _, payload ->
-      if (payload.requestCode != requestCode) return@OnActivityResult
-      val p = pending ?: return@OnActivityResult
-      pending = null
-      val data = payload.data
-      if (payload.resultCode != Activity.RESULT_OK || data == null) {
-        p.resolve(false)
-        return@OnActivityResult
-      }
-      val i = Intent(ctx, MonitorService::class.java)
-        .putExtra(MonitorService.EXTRA_CODE, payload.resultCode)
-        .putExtra(MonitorService.EXTRA_DATA, data)
-      try {
-        ContextCompat.startForegroundService(ctx, i)
-        p.resolve(true)
-      } catch (ex: Exception) {
-        p.reject(CodedException("start_failed", ex.message, ex))
-      }
     }
   }
 }

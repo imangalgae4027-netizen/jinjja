@@ -2,7 +2,7 @@
   "expo": {
     "name": "진짜일까",
     "slug": "jinjja",
-    "version": "1.0.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -61,6 +61,11 @@
           "microphonePermission": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "2ae1dcb2-f77a-4ddc-90bd-73a445c9ee43"
+      }
+    }
   }
 }

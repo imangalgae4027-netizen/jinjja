@@ -38,12 +38,11 @@ public final class JinjjaNativeModule: Module {
     }
 
     Function("monitorSupported") { () -> Bool in false }
-    Function("usageAccessGranted") { () -> Bool in false }
-    Function("openUsageAccessSettings") { () -> Bool in false }
-    AsyncFunction("startMonitor") { () -> Bool in false }
-    Function("stopMonitor") { () -> Bool in true }
+    Function("watchEnabled") { () -> Bool in false }
+    Function("openWatchSettings") { () -> Bool in false }
+    Function("stopWatch") { () -> Bool in false }
     Function("monitorState") { () -> [String: Any] in
-      ["running": false, "reason": "", "since": 0, "scans": 0, "alerts": 0]
+      ["running": false, "enabled": false, "reason": "", "since": 0, "scans": 0, "alerts": 0]
     }
     Function("readAlerts") { () -> String in "" }
     Function("takeQueue") { () -> String in "" }

@@ -1,19 +1,31 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-  <!-- 자동 살펴보기: 화면 녹화(사용자가 매번 허락) + 백그라운드 서비스 + 알림 -->
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+  <!-- 항상 살펴보기: AI 영상 알림 -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-  <!-- 지금 화면에 떠 있는 앱이 유튜브·인스타그램인지 확인 (사용자가 설정에서 직접 켜요) -->
-  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
-      tools:ignore="ProtectedPermissions" />
+
+  <!-- 홈 화면에서는 쉬려고, 어떤 앱이 홈 화면(런처)인지 알아봐요 -->
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.HOME" />
+    </intent>
+  </queries>
 
   <application>
+    <!-- 항상 살펴보기: 사용자가 휴대폰 설정의 접근성에서 직접 켜요.
+         화면 한 장 보기만 쓰고, 다른 앱을 누르거나 조작하는 기능은 신청하지 않아요. -->
     <service
-        android:name="com.jinjja.nat.MonitorService"
-        android:exported="false"
-        android:foregroundServiceType="mediaProjection" />
+        android:name="com.jinjja.nat.ScreenWatchService"
+        android:label="@string/jinjja_watch_label"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+        android:exported="true">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+          android:name="android.accessibilityservice"
+          android:resource="@xml/jinjja_watch" />
+    </service>
     <receiver
         android:name="com.jinjja.nat.ActionReceiver"
         android:exported="false" />

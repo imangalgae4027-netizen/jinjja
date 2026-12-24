@@ -1,6 +1,5 @@
 package com.jinjja.nat
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -12,24 +11,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
 object Notifier {
-  const val ONGOING_ID = 7301
-  private const val RESTART_ID = 7302
-  private const val CH_ONGOING = "jinjja_monitor"
   private const val CH_ALERT = "jinjja_alert"
-  private const val CH_RESTART = "jinjja_restart"
 
   private fun channels(ctx: Context) {
     if (Build.VERSION.SDK_INT < 26) return
     val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
-    nm.createNotificationChannel(NotificationChannel(CH_ONGOING, "자동 살펴보기 켜짐", NotificationManager.IMPORTANCE_LOW).apply {
-      description = "자동 살펴보기가 켜져 있는 동안 보여요."
-      setShowBadge(false)
-    })
+    // 예전 버전(화면 녹화 방식)이 쓰던 알림 종류는 지워요.
+    try { nm.deleteNotificationChannel("jinjja_monitor"); nm.deleteNotificationChannel("jinjja_restart") } catch (ex: Exception) {}
     nm.createNotificationChannel(NotificationChannel(CH_ALERT, "AI 영상 알림", NotificationManager.IMPORTANCE_HIGH).apply {
       description = "AI로 만든 것 같은 영상이나 돈 얘기가 보이면 알려 드려요."
-    })
-    nm.createNotificationChannel(NotificationChannel(CH_RESTART, "다시 켜기 안내", NotificationManager.IMPORTANCE_DEFAULT).apply {
-      description = "화면을 잠가서 자동 살펴보기가 멈췄을 때 알려 드려요."
     })
   }
 
@@ -46,20 +36,6 @@ object Notifier {
   private fun action(ctx: Context, action: String, id: String, y: Int, code: Int): PendingIntent {
     val i = Intent(ctx, ActionReceiver::class.java).setAction(action).putExtra("id", id).putExtra("y", y)
     return PendingIntent.getBroadcast(ctx, code, i, flags())
-  }
-
-  fun ongoing(ctx: Context, text: String): Notification {
-    channels(ctx)
-    return NotificationCompat.Builder(ctx, CH_ONGOING)
-      .setSmallIcon(R.drawable.jinjja_stat)
-      .setContentTitle("진짜일까가 살펴보고 있어요")
-      .setContentText(text)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setContentIntent(openApp(ctx, "monitor", 1))
-      .addAction(0, "끄기", action(ctx, ActionReceiver.STOP, "", 0, 2))
-      .build()
   }
 
   fun alert(ctx: Context, id: String, title: String, text: String) {
@@ -82,21 +58,5 @@ object Notifier {
 
   fun cancel(ctx: Context, id: String) {
     NotificationManagerCompat.from(ctx).cancel(id.hashCode())
-  }
-
-  fun restart(ctx: Context, why: String) {
-    channels(ctx)
-    val n = NotificationCompat.Builder(ctx, CH_RESTART)
-      .setSmallIcon(R.drawable.jinjja_stat)
-      .setContentTitle("자동 살펴보기가 멈췄어요")
-      .setContentText("$why 눌러서 다시 켜 주세요.")
-      .setAutoCancel(true)
-      .setContentIntent(openApp(ctx, "monitor/restart", 3))
-      .build()
-    try { NotificationManagerCompat.from(ctx).notify(RESTART_ID, n) } catch (ex: SecurityException) {}
-  }
-
-  fun clearRestart(ctx: Context) {
-    NotificationManagerCompat.from(ctx).cancel(RESTART_ID)
   }
 }

@@ -139,6 +139,10 @@ test('AI 표시 찾기: 짧은 표시 줄만, 띄어쓰기 무시', () => {
   assert.deepEqual(findLabels(['AI정보']), ['AI 정보']);
   assert.deepEqual(findLabels(['변경되었거나 합성된 콘텐츠']), ['변경되었거나 합성된 콘텐츠']);
   assert.deepEqual(findLabels(['Made with AI']), ['Made with AI']);
+  // 틱톡: 자동 표시와 크리에이터 표시
+  assert.deepEqual(findLabels(['@user123', 'AI 생성', '♬ 오리지널 사운드']), ['AI 생성']);
+  assert.deepEqual(findLabels(['크리에이터가 AI 생성으로 라벨 지정함']), ['크리에이터가 AI 생성으로 라벨 지정함']);
+  assert.deepEqual(findLabels(['AI 생성 이미지를 만드는 방법을 알려 드릴게요 끝까지 보세요']), []);
   assert.deepEqual(findLabels(['이 영상은 AI 정보 보호에 관한 강의입니다 많이 봐주세요']), []);
   assert.deepEqual(findLabels(['']), []);
 });

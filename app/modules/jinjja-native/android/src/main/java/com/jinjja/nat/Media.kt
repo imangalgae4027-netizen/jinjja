@@ -62,6 +62,14 @@ object Decode {
     bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
     return px
   }
+
+  // 같은 크기면 지난번 배열을 다시 써요(몇 초마다 큰 배열을 새로 만들지 않게).
+  fun pixelsInto(bmp: Bitmap, buf: IntArray?): IntArray {
+    val n = bmp.width * bmp.height
+    val px = if (buf != null && buf.size == n) buf else IntArray(n)
+    bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+    return px
+  }
 }
 
 // 화면 글자 읽기: 구글 ML Kit 한국어(영어도 함께 읽어요). 휴대폰 안에서만 돌아요.

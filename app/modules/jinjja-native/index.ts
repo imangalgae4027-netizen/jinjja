@@ -2,7 +2,8 @@
 // Expo Go처럼 모듈이 없는 곳에서는 null이라서, 앱은 '모델 없음'으로 동작해요.
 import { requireOptionalNativeModule, type EventSubscription } from 'expo';
 
-export type MonitorState = { running: boolean; reason: string; since: number; scans: number; alerts: number };
+// running: 지금 돌고 있어요, enabled: 휴대폰 설정(접근성)에서 켜져 있어요
+export type MonitorState = { running: boolean; enabled: boolean; reason: string; since: number; scans: number; alerts: number };
 
 type Events = {
   onAlert: (e: { id: string }) => void;
@@ -17,10 +18,9 @@ export interface JinjjaNativeModule {
   embed(uri: string, rect: number[] | null): Promise<number[]>;
   readText(uri: string): Promise<string[]>;
   monitorSupported(): boolean;
-  usageAccessGranted(): boolean;
-  openUsageAccessSettings(): void;
-  startMonitor(): Promise<boolean>;
-  stopMonitor(): boolean;
+  watchEnabled(): boolean;
+  openWatchSettings(): boolean;
+  stopWatch(): boolean;
   monitorState(): MonitorState;
   readAlerts(): string;
   takeQueue(): string;

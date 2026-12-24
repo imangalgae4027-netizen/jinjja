@@ -10,14 +10,12 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_MODEL_URL": "https://github.com/imangalgae4027-netizen/jinjja/releases/latest/download/manifest.json",
-        "EXPO_PUBLIC_LEARN_URL": ""
+        "EXPO_PUBLIC_MODEL_URL": "https://github.com/imangalgae4027-netizen/jinjja/releases/latest/download/manifest.json"
       }
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_MODEL_URL": "https://github.com/imangalgae4027-netizen/jinjja/releases/latest/download/manifest.json",
-        "EXPO_PUBLIC_LEARN_URL": ""
+        "EXPO_PUBLIC_MODEL_URL": "https://github.com/imangalgae4027-netizen/jinjja/releases/latest/download/manifest.json"
       },
       "autoIncrement": true
     }

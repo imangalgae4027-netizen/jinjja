@@ -83,7 +83,12 @@ object Detector {
     )
     val e = OrtEnvironment.getEnvironment()
     val opts = OrtSession.SessionOptions()
-    opts.setIntraOpNumThreads(2)
+    // 한 개의 코어만 써요. 항상 살펴보기가 유튜브 같은 앱을 느리게 하지 않게(낮은 우선순위 스레드에서 돌아요).
+    opts.setIntraOpNumThreads(1)
+    opts.setInterOpNumThreads(1)
+    // 일이 끝난 뒤 코어를 붙잡고 기다리지(spin) 않게 해요.
+    try { opts.addConfigEntry("session.intra_op.allow_spinning", "0") } catch (ex: Exception) {}
+    try { opts.addConfigEntry("session.inter_op.allow_spinning", "0") } catch (ex: Exception) {}
     opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
     session = e.createSession(model.absolutePath, opts)
     env = e

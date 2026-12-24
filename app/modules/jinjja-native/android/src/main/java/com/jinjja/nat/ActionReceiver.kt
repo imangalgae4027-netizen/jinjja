@@ -5,11 +5,10 @@ import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
 
-// 알림 버튼: [AI 맞아요] [아니에요] [끄기]
+// 알림 버튼: [AI 맞아요] [아니에요]
 class ActionReceiver : BroadcastReceiver() {
   companion object {
     const val FEEDBACK = "com.jinjja.nat.FEEDBACK"
-    const val STOP = "com.jinjja.nat.STOP"
   }
 
   override fun onReceive(ctx: Context, intent: Intent) {
@@ -18,13 +17,6 @@ class ActionReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra("id") ?: return
         Feedback.apply(ctx, id, intent.getIntExtra("y", -1))
         Notifier.cancel(ctx, id)
-      }
-      STOP -> {
-        try {
-          ctx.startService(Intent(ctx, MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
-        } catch (ex: Exception) {
-          MonitorService.instance?.stopFromOutside()
-        }
       }
     }
   }
@@ -56,7 +48,7 @@ object Feedback {
         .put("t", System.currentTimeMillis()).put("e", e).put("y", y).put("src", "user")
         .put("app", rec.optString("app")).put("key", "alert:$id").toString())
     }
-    MonitorService.emit("onFeedback", mapOf("id" to id, "y" to y))
+    ScreenWatchService.emit("onFeedback", mapOf("id" to id, "y" to y))
     return true
   }
 }

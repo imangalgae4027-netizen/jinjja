@@ -1,6 +1,6 @@
 # 진짜일까 개인정보 처리방침 (Privacy Policy)
 
-- 시행일: 2026년 12월 22일
+- 시행일: 2026년 12월 23일
 - 만든 사람(개발자): 여기에-개발자-이름
 - 문의: 여기에-이메일
 
@@ -11,9 +11,9 @@
 | 정보 | 어디에 쓰나요 | 얼마나 남나요 |
 |---|---|---|
 | 고른 사진·영상, 다른 앱에서 공유한 파일 | AI로 만든 것인지 판별, 파일 속 'AI로 만들었다'는 기록(C2PA 등) 확인 | 앱이 따로 모아 두지 않아요. 분석하면서 생긴 임시 파일은 휴대폰이 정리해요. |
-| 화면 (안드로이드에서 '자동으로 살펴보기'를 켠 동안) | 몇 초마다 화면을 작게 줄여서 AI 판별과 글자 읽기 | 화면을 녹화해 저장하지 않아요. 알림을 띄운 장면만 작은 미리보기 그림으로 알림 기록에 남고, 14일(최근 50개)까지만 남아요. '알림 기록 지우기'로 바로 지울 수 있어요. |
+| 화면 (안드로이드에서 '항상 살펴보기'를 켠 동안, 접근성 기능 사용) | 몇 초마다(보통 3초) 화면을 한 장 보고, 사진·영상이 있는 부분만 AI 판별. 화면 구석 표시와 알림에 결과를 보여 줌. 몇 초에 한 번 화면 글자 읽기 | 화면을 녹화하거나 저장하지 않고, 본 화면은 메모리에서 바로 버려요. 알림을 띄운 장면만 작은 미리보기 그림으로 알림 기록에 남고, 14일(최근 50개)까지만 남아요. '알림 기록 지우기'로 바로 지울 수 있어요. |
 | 화면·사진 속 글자 | 'AI 정보' 같은 플랫폼 표시, 투자·송금 권유 같은 문구 찾기 | 저장하지 않아요. |
-| 지금 열려 있는 앱 (안드로이드 '사용 정보 접근') | 유튜브·인스타그램 같은 앱을 볼 때만 살펴보기 | 저장하거나 보내지 않아요. |
+| 지금 앞에 떠 있는 앱 이름 (안드로이드 접근성 기능) | 홈 화면·설정·이 앱에서는 쉬기, 알림에 앱 이름 보여 주기 | 알림 기록에만 앱 이름이 남고, 밖으로 보내지 않아요. |
 | 스스로 배운 것 (숫자 요약값과 정답) | 이 휴대폰의 판별을 더 정확하게 | '이 폰에서 배운 것 지우기'로 지울 수 있어요. |
 
 앱을 지우면 휴대폰 안의 자료도 모두 지워져요.
@@ -50,8 +50,7 @@
 
 - **사진 고르기**: 검사할 사진·영상을 고를 때만 써요.
 - **알림**: AI로 보이는 장면이나 돈 얘기가 보일 때 알려 드려요.
-- **화면 녹화 (안드로이드, 자동으로 살펴보기)**: 켤 때마다 직접 허락해 주셔야 해요. 휴대폰을 잠그면 멈춰요.
-- **사용 정보 접근 (안드로이드)**: 지금 열린 앱이 유튜브·인스타그램 같은 앱인지 확인하는 데만 써요.
+- **접근성 (안드로이드, 항상 살펴보기)**: 휴대폰 설정 → 접근성에서 직접 켜야 해요. 켜기 전에 앱에서 무엇을 보는지 알려 드리고 동의를 받아요. 이 기능으로 하는 일은 두 가지뿐이에요. ① 화면을 한 장씩 보기(사진·영상의 AI 흔적 판별) ② 지금 앞에 떠 있는 앱 이름 알기. 화면의 글자 구조를 읽거나, 다른 앱을 대신 누르거나 조작하는 기능은 신청하지 않았어요. 앱의 '끄기'나 휴대폰 설정에서 언제든 끌 수 있어요.
 
 ## 5. 어린이
 어린이를 위해 만든 앱이 아니고, 어린이의 개인정보를 일부러 모으지 않아요.
@@ -71,7 +70,7 @@
 
 - Effective: December 22, 2026 · Developer: 여기에-개발자-이름 · Contact: 여기에-이메일
 - **On-device analysis.** Photos, videos and screen content are analyzed on the device and are never uploaded. There are no accounts, ads or location features.
-- **Screen check (Android, optional).** While the user has granted screen capture, the app looks at downscaled screen frames on the device. Nothing is recorded or uploaded. Small preview images of alerted scenes are kept on the device for up to 14 days (50 items) and can be deleted in the app. Usage access is used only to know whether a supported app (e.g., YouTube) is in the foreground; it is not stored or sent.
+- **Always-on screen check (Android, optional, uses the Accessibility API).** Only after the user reads an in-app disclosure and turns on the app's accessibility service in system settings, the app takes a screenshot every few seconds (usually 3), finds photo or video areas, and checks them for signs of AI generation on the device. Results are shown in a small on-screen badge and, for strong signals, a notification. Screenshots are processed in memory and discarded; nothing is recorded or uploaded. The service also reads which app is in the foreground (to pause on the home screen, settings and this app, and to name the app in alerts). It does not read the screen's text structure (window content) and does not perform any actions or gestures in other apps. Small preview images of alerted scenes are kept on the device for up to 14 days (50 items) and can be deleted in the app. The user can turn the service off in the app or in system settings at any time.
 - **Model downloads.** Model files are downloaded from GitHub, which may process connection data (such as IP addresses) under its own privacy statement.
 - **Google ML Kit (Android).** Text recognition runs on the device; ML Kit may send diagnostic data (device model, OS and app version, latency, error codes, per-installation identifiers) to Google over HTTPS.
 - **"Learn together" (optional, off by default).** If turned on, the app sends numeric summaries (768-number embeddings that cannot show the original photo), labels and their source, the model name, the date, and a random app-generated ID to a Cloudflare server. IP addresses are not stored; a salted daily hash is used only for that day's rate limit. Data is used only to retrain the public detection model, is not stored elsewhere, and is deleted automatically after 180 days. Because the data carries only a random ID, individual deletion requests cannot be matched; data expires after 180 days.

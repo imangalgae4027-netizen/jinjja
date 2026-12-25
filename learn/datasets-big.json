@@ -15,7 +15,7 @@
   ],
   "group": "model",
   "id": "image_sha256",
-  "per_class": 5000,
+  "per_class": 10000,
   "note": "OpenFake core 부분(사진). 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요."
  },
  {
@@ -98,7 +98,13 @@
    "scivb-cosmos3-nano-ai": 400,
    "rapid-cosmos-predict-2-5-ai": 300
   },
-  "note": "가장 진짜 같은 최신 생성기(장면 3장씩). gpttrace-video-v1의 안내문 표에서 'v8 학습에 씀(yes)'인 폴더만 학습에 써요. 약관 때문에 빠진 폴더(no-licence-drop: Grok Imagine, FLUX(BFL), MiniMax-H3, Luma, HunyuanVideo VAE)는 학습·시험 모두 쓰지 않아요. 평가 전용 폴더(no-eval-only)는 시험에만(holdout) 써요. 영상 자체는 내려받아 장면 요약값만 만들고 다시 나눠 주지 않아요. 같은 원본 영상(src)에서 나온 것은 같은 묶음(학습·확인·시험)에 넣어요."
+  "note": "영상 길이의 30·50·70% 지점에서 장면 3장(앱이 장면 3장을 모아 보는 것과 같게). 가장 진짜 같은 최신 생성기. gpttrace-video-v1의 안내문 표에서 'v8 학습에 씀(yes)'인 폴더만 학습에 써요. 약관 때문에 빠진 폴더(no-licence-drop: Grok Imagine, FLUX(BFL), MiniMax-H3, Luma, HunyuanVideo VAE)는 학습·시험 모두 쓰지 않아요. 평가 전용 폴더(no-eval-only)는 시험에만(holdout) 써요. 영상 자체는 내려받아 장면 요약값만 만들고 다시 나눠 주지 않아요. 같은 원본 영상(src)에서 나온 것은 같은 묶음(학습·확인·시험)에 넣어요.",
+  "frames_mode": "spread",
+  "fracs": [
+   0.3,
+   0.5,
+   0.7
+  ]
  },
  {
   "type": "video_parquet",
@@ -106,7 +112,7 @@
   "repo": "nakas/gpttrace-video-v1",
   "split_by_src": true,
   "retries": 8,
-  "frames": 2,
+  "frames": 3,
   "role": "other",
   "groups": {
    "vvae-mochi-ai": 800,
@@ -228,6 +234,12 @@
    "talk8-twin-human": 270,
    "i2v8-twin-human": 182
   },
-  "note": "여러 생성기·진짜 영상(장면 2장씩)과 시험 전용 폴더. gpttrace-video-v1의 안내문 표에서 'v8 학습에 씀(yes)'인 폴더만 학습에 써요. 약관 때문에 빠진 폴더(no-licence-drop: Grok Imagine, FLUX(BFL), MiniMax-H3, Luma, HunyuanVideo VAE)는 학습·시험 모두 쓰지 않아요. 평가 전용 폴더(no-eval-only)는 시험에만(holdout) 써요. 영상 자체는 내려받아 장면 요약값만 만들고 다시 나눠 주지 않아요. 같은 원본 영상(src)에서 나온 것은 같은 묶음(학습·확인·시험)에 넣어요."
+  "note": "영상 길이의 30·50·70% 지점에서 장면 3장(앱이 장면 3장을 모아 보는 것과 같게). 여러 생성기·진짜 영상과 시험 전용 폴더. gpttrace-video-v1의 안내문 표에서 'v8 학습에 씀(yes)'인 폴더만 학습에 써요. 약관 때문에 빠진 폴더(no-licence-drop: Grok Imagine, FLUX(BFL), MiniMax-H3, Luma, HunyuanVideo VAE)는 학습·시험 모두 쓰지 않아요. 평가 전용 폴더(no-eval-only)는 시험에만(holdout) 써요. 영상 자체는 내려받아 장면 요약값만 만들고 다시 나눠 주지 않아요. 같은 원본 영상(src)에서 나온 것은 같은 묶음(학습·확인·시험)에 넣어요.",
+  "frames_mode": "spread",
+  "fracs": [
+   0.3,
+   0.5,
+   0.7
+  ]
  }
 ]

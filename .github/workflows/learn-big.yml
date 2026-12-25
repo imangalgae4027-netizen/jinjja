@@ -26,8 +26,11 @@ on:
         description: '시험용 백본이 꺼낼 부분'
         default: 'final,cls3,cls5,cls7,cls9,mean5,mean9'
       candidates:
-        description: '시험할 보는 방식(쉼표로 구분, final = 지금 방식)'
-        default: 'final,final+cls3,final+cls5,final+cls7,final+cls9,final+mean5,final+mean9,final+pca'
+        description: '시험할 보는 방식(쉼표로 구분, current = 지금 배포된 방식: 본체를 다시 받지 않아요)'
+        default: 'current,final+pca,final+cls7'
+      photo_jobs:
+        description: '사진을 나눠 읽을 컴퓨터 수'
+        default: '4'
       embeds_run:
         description: '요약값을 다시 만들지 않고 그 실행의 것(big-emb-*)을 쓰기: 실행 번호. 비우면 새로 만들어요'
         required: false
@@ -57,6 +60,7 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       PARTS: ${{ inputs.parts || 'final,cls3,cls5,cls7,cls9,mean5,mean9' }}
       JOBS: ${{ inputs.jobs || '20' }}
+      PHOTO_JOBS: ${{ inputs.photo_jobs || '4' }}
       DRY: ${{ inputs.dry && '1' || '' }}
     steps:
       - uses: actions/checkout@v5
@@ -66,18 +70,16 @@ jobs:
       - run: pip install -r requirements.txt
       - name: 파이프라인 시험
         run: python -m unittest discover -s tests
-      - name: 지금 모델을 받아 시험용 여러 층 백본 만들기
+      - name: 지금 모델과 바탕 백본을 받아 시험용 여러 층 백본 만들기
         run: |
           mkdir -p current work/probe
-          gh release download --pattern manifest.json --pattern head.json --dir current --clobber
-          URL=$(python -c "import json;print(json.load(open('current/manifest.json'))['backbone']['url'])")
-          curl -fsSL --retry 3 "$URL" -o work/base.onnx
-          python -m jinjja_learn.cli probe --manifest current/manifest.json --onnx work/base.onnx --parts "$PARTS" --out work/probe
+          bash scripts/base.sh
+          python -m jinjja_learn.cli probe --manifest current/manifest.json --report current/report.json --onnx "$(cat work/base.path)" --parts "$PARTS" --out work/probe
       - name: 자료를 컴퓨터 몫으로 나누기
         id: plan
         run: |
           F=""; [ "$DRY" = 1 ] && F="--dry"
-          python -m jinjja_learn.cli plan --sources datasets-big.json --jobs "$JOBS" --out work/plan --per-class 5000 $F | tee plan.txt
+          python -m jinjja_learn.cli plan --sources datasets-big.json --jobs "$JOBS" --out work/plan --per-class 10000 --photo-jobs "$PHOTO_JOBS" $F | tee plan.txt
           echo "jobs=$(tail -1 plan.txt)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -136,7 +138,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DRY: ${{ inputs.dry && '1' || '' }}
       PUBLISH: ${{ (github.event_name == 'schedule' || inputs.publish) && '1' || '' }}
-      CANDIDATES: ${{ inputs.candidates || 'final,final+cls3,final+cls5,final+cls7,final+cls9,final+mean5,final+mean9,final+pca' }}
+      CANDIDATES: ${{ inputs.candidates || 'current,final+pca,final+cls7' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -166,19 +168,18 @@ jobs:
       - name: 지금 모델 받기(비교용)
         run: |
           mkdir -p current
-          gh release download --pattern manifest.json --pattern head.json --dir current --clobber
-          URL=$(python -c "import json;print(json.load(open('current/manifest.json'))['backbone']['url'])")
-          curl -fsSL --retry 3 "$URL" -o work/base.onnx
-          ls -la work/emb | head -40
+          bash scripts/base.sh
+          ls -la current work/emb | head -40
           echo "요약값 파일 $(ls work/emb/*.npz | wc -l)개 / 계획 $(ls work/plan/job-*.json | wc -l)개"
       - name: 모으기
         run: python -m jinjja_learn.cli merge --inputs "work/emb/*.npz" --out work/merged.npz
       - name: 보는 방식 고르기 + 학습 + 관문
         run: |
           NP=""; { [ "$DRY" = 1 ] || [ "$PUBLISH" != 1 ]; } && NP="--no-publish"
+          CB=""; [ -f current/blocks.npz ] && CB="--current-blocks current/blocks.npz"
           python -m jinjja_learn.cli big --embeds work/merged.npz --probe-spec work/probe/probe.json --probe-onnx work/probe/probe.onnx \
-            --base-onnx work/base.onnx --sources datasets-big.json --current current --out dist --work work/big --repo "$GITHUB_REPOSITORY" \
-            --candidates "$CANDIDATES" --summary work/summary.md $NP
+            --base-onnx "$(cat work/base.path)" --sources datasets-big.json --current current --out dist --work work/big --repo "$GITHUB_REPOSITORY" \
+            --candidates "$CANDIDATES" --summary work/summary.md $CB $NP
           cat dist/decision.json | head -c 3000
       - name: GitHub 릴리스에 올리기
         if: env.DRY != '1'
@@ -201,5 +202,6 @@ jobs:
             learn/work/big/blocks.npz
             learn/work/summary.md
             learn/dist/*.json
+            learn/dist/blocks.npz
           retention-days: 30
           if-no-files-found: warn

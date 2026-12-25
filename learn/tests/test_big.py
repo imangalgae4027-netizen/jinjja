@@ -177,6 +177,43 @@ class PlanAndSplit(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class FramesWeightsPlan(unittest.TestCase):
+    def test_spread_frames_gets_three_scenes_from_long_gop(self):
+        # 키프레임이 맨 앞 하나뿐인 영상(gop 길게)에서도 30·50·70% 지점 장면 3장
+        rng = np.random.default_rng(0)
+        blob = _video(1, rng, seconds=3.0, gop=1000)
+        fr = data.video_frames_spread(blob, (0.3, 0.5, 0.7))
+        self.assertEqual(len(fr), 3)
+        self.assertGreater(float(np.abs(fr[0].astype(int) - fr[2].astype(int)).mean()), 0.5)  # 서로 다른 장면
+        self.assertLessEqual(len(data.video_frames(blob, 3)), 1)  # 예전 방식(키프레임)은 1장뿐
+
+    def test_rebalance_raises_weak_groups(self):
+        vg = {"v:a-ai": {"label": 1, "n": 50, "bad": 25, "rate": 0.5}, "v:b-ai": {"label": 1, "n": 50, "bad": 5, "rate": 0.1},
+              "v:r-human": {"label": 0, "n": 50, "bad": 5, "rate": 0.1}, "v:s-human": {"label": 0, "n": 50, "bad": 1, "rate": 0.02}}
+        g = ["v:a-ai", "v:b-ai", "v:r-human", "v:s-human", "photo"]
+        w = big.rebalance_weights(np.ones(5), g, vg)
+        self.assertGreater(w[0], w[1])
+        self.assertGreater(w[2], w[3])
+        self.assertEqual(w[1], 1.0)
+        self.assertEqual(w[4], 1.0)
+        self.assertLessEqual(w.max(), 3.0)
+
+    def test_plan_splits_photos(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            cfg = [{"type": "hf", "name": "of", "path": "x/y", "per_class": 1000}, {"type": "folder", "name": "mine", "path": str(tmp)}]
+            (tmp / "cfg.json").write_text(json.dumps(cfg))
+            n = big.plan(str(tmp / "cfg.json"), 6, str(tmp / "plan"), photo_jobs=4, log=lambda *a: None)
+            self.assertEqual(n, 4)  # 영상 자료가 없어서 사진 4대만
+            jobs = [json.loads((tmp / "plan" / f"job-{i}.json").read_text()) for i in range(4)]
+            hf = [s for j in jobs for s in j if s["type"] == "hf"]
+            self.assertEqual(sorted(tuple(s["part"]) for s in hf), [(0, 4), (1, 4), (2, 4), (3, 4)])
+            self.assertEqual({s["per_class"] for s in hf}, {250})
+            self.assertEqual(sum(1 for j in jobs for s in j if s["type"] == "folder"), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class BigEndToEnd(unittest.TestCase):
     """작은 자료로 처음부터 끝까지(나눠 요약값 → 모으기 → 고르기 → 학습 → 배포 파일)"""
 
@@ -216,9 +253,12 @@ class BigEndToEnd(unittest.TestCase):
                 base_onnx=info["path"], sources=str(tmp / "cfg.json"), current=str(tmp / "cur"), out=str(tmp / "dist"), work=str(tmp / "work"),
                 repo="o/r", version="2026.12.25.0000", candidates="final+cls3,final+pca", pca=32, sel_lams=[1e-3],
                 min_gain_tpr=-1.0, min_gain_auc=-1.0, frontier_weight=1.5, hard_weight=1.5, no_publish=False, summary=str(tmp / "sum.md"),
-                min_photo=50)
+                min_photo=50, current_blocks=None, rebalance=1.0, force_view=None)
+            a.force_view = "final+pca"
             ctx = big.run(a, log=lambda *x: None)
-            self.assertIn(ctx["chosen"], ("final+cls3", "final+pca"))  # 'final' 후보가 없으면 가장 좋은 후보
+            self.assertEqual(ctx["chosen"], "final+pca")
+            self.assertIn("current", ctx["report"]["candidates"])  # 지금 방식은 늘 후보예요
+            self.assertTrue(ctx["report"]["rebalance"])  # 2차(무게 다시)도 해 봤어요
             dec = big.publish(ctx, a, log=lambda *x: None)
             self.assertTrue(dec["publish"], dec["reason"])  # 지금 모델의 판정 머리가 없으니 첫 모델
             self.assertTrue(dec["backbone_changed"])
@@ -234,11 +274,15 @@ class BigEndToEnd(unittest.TestCase):
             self.assertEqual(zc["X"].shape[1], hj["dim"])
             lines = big.summary_lines(ctx["report"], dec)
             self.assertTrue(any("배포" in l for l in lines))
-            # 지금 방식(final)만 시험하면 백본은 그대로, 판정 머리만 새로
-            a.candidates, a.out, a.work = "final", str(tmp / "dist2"), str(tmp / "work2")
+            self.assertTrue((tmp / "dist" / "blocks.npz").exists())
+            rep1 = json.loads((tmp / "dist" / "report.json").read_text())
+            self.assertEqual(rep1["backbone"]["from"], info["id"])
+            # 지금 방식(current = 바탕 백본 그대로)이 이기면 백본은 그대로, 판정 머리만 새로
+            a.candidates, a.out, a.work, a.force_view = "final", str(tmp / "dist2"), str(tmp / "work2"), None
+            a.min_gain_tpr, a.min_gain_auc = 1.0, 1.0
             ctx2 = big.run(a, log=lambda *x: None)
             dec2 = big.publish(ctx2, a, log=lambda *x: None)
-            self.assertEqual(ctx2["chosen"], "final")
+            self.assertEqual(ctx2["chosen"], "current")
             self.assertFalse(dec2["backbone_changed"])
             man3 = json.loads((tmp / "dist2" / "manifest.json").read_text())
             self.assertEqual(man3["backbone"]["id"], info["id"])
@@ -252,7 +296,7 @@ class BigEndToEnd(unittest.TestCase):
             w_old = np.random.default_rng(5).normal(0, 0.5, 768).astype("<f4")
             (tmp / "cur" / "head.json").write_text(json.dumps({"format": 1, "version": "old", "backbone": info["id"], "dim": 768,
                                                                "w": pack.b64(w_old), "b": 0.1, "T": 1.0, "thr": {"sus": 0.6, "ai": 0.85, "low": 0.4}, "metrics": {}}))
-            a.embeds, a.candidates, a.out, a.work = str(tmp / "merged_v.npz"), "final+cls3", str(tmp / "dist3"), str(tmp / "work3")
+            a.embeds, a.candidates, a.out, a.work, a.force_view = str(tmp / "merged_v.npz"), "final+cls3", str(tmp / "dist3"), str(tmp / "work3"), "final+cls3"
             ctx3 = big.run(a, log=lambda *x: None)
             dec3 = big.publish(ctx3, a, log=lambda *x: None)
             self.assertTrue(dec3["photo_kept"])
@@ -261,6 +305,32 @@ class BigEndToEnd(unittest.TestCase):
             np.testing.assert_allclose(w3[:768], w_old * np.sqrt(2), rtol=1e-5)
             self.assertEqual(float(np.abs(w3[768:]).max()), 0.0)
             self.assertEqual((hj3["b"], hj3["thr"]["ai"]), (0.1, 0.85))
+            # 지금 모델이 중간 층을 쓰는 폰용 백본일 때(1차 결과를 '지금 모델'로): 바탕 백본으로 시험용 백본을 다시 만들고,
+            # 지금 보는 방식 값(blocks.npz)으로 같은 시험을 해서, 이기면 본체는 그대로예요.
+            cur2 = tmp / "cur2"
+            cur2.mkdir()
+            for f in ("manifest.json", "head.json", "report.json", "blocks.npz"):
+                shutil.copy(tmp / "dist" / f, cur2 / f)
+            # 지금 모델의 영상 머리를 일부러 약하게(새로 배운 것이 이겨서 배포되는지 보려고)
+            hjc = json.loads((cur2 / "head.json").read_text())
+            hjc["video"]["w"] = pack.b64(np.random.default_rng(9).normal(0, 0.05, hjc["dim"]).astype("<f4"))
+            (cur2 / "head.json").write_text(json.dumps(hjc))
+            cli.main(["probe", "--manifest", str(cur2 / "manifest.json"), "--report", str(cur2 / "report.json"), "--onnx", info["path"],
+                      "--parts", "final,cls3,cls7,mean5", "--out", str(tmp / "probe2")])
+            p2 = json.loads((tmp / "probe2" / "probe.json").read_text())
+            self.assertEqual(p2["base"]["id"], info["id"])
+            a.embeds, a.current, a.current_blocks = str(tmp / "merged.npz"), str(cur2), str(cur2 / "blocks.npz")
+            a.candidates, a.out, a.work, a.force_view = "final+cls3", str(tmp / "dist4"), str(tmp / "work4"), None
+            ctx4 = big.run(a, log=lambda *x: None)
+            self.assertEqual(ctx4["chosen"], "current")
+            self.assertIn("video", ctx4["report"]["old"])  # 지금 모델을 지금 보는 방식 그대로 재요
+            dec4 = big.publish(ctx4, a, log=lambda *x: None)
+            self.assertFalse(dec4["backbone_changed"])
+            man4 = json.loads((tmp / "dist4" / "manifest.json").read_text())
+            self.assertEqual(man4["backbone"]["id"], man2["backbone"]["id"])
+            self.assertEqual(man4["backbone"]["url"], man2["backbone"]["url"])
+            self.assertEqual(man4["backbone"]["check"], man2["backbone"]["check"])
+            self.assertEqual(json.loads((tmp / "dist4" / "report.json").read_text())["backbone"]["from"], info["id"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

@@ -455,10 +455,11 @@ class VideoReader(unittest.TestCase):
         self.assertEqual(a.shape[1], 720)
         b = data.screen_like(wide, rng, train=True)
         self.assertTrue(405 <= b.shape[1] <= 720)
-        c1 = data.screen_like(wide, np.random.default_rng(5), train=False)
-        c2 = data.screen_like(wide, np.random.default_rng(9), train=False)
-        self.assertEqual(c1.shape, (360, 640, 3))
-        self.assertTrue(np.array_equal(c1, c2))  # 시험 자료는 늘 같은 방법
+        # 확인·시험 자료도 같은 분포(화면 흉내)이고, 자료 이름마다 정해진 무작위라 늘 같은 결과예요
+        c1 = data.screen_like(wide, data.key_rng("t:clip-1#0"), train=False)
+        c2 = data.screen_like(wide, data.key_rng("t:clip-1#0"), train=False)
+        self.assertTrue(405 <= c1.shape[1] <= 720)
+        self.assertTrue(np.array_equal(c1, c2))
 
     def test_breakdown_photo_video_holdout(self):
         rng = np.random.default_rng(0)

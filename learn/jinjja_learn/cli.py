@@ -60,7 +60,8 @@ def cmd_embed(a):
         # holdout 종류는 시험에만(처음 보는 생성기), 나머지는 자료 이름으로 학습·확인·시험을 나눠요(영상은 영상 단위).
         sp = "test" if g.startswith("holdout:") else data.split_of(sk)
         if g.startswith("v:") or g.startswith("holdout:v:"):
-            img = data.screen_like(rgb, rng, train=(sp == "train"))  # 영상 장면: 휴대폰 화면에서 보는 모습처럼
+            # 영상 장면: 휴대폰 화면에서 보는 모습처럼(확인·시험은 장면마다 정해진 무작위라 늘 같아요)
+            img = data.screen_like(rgb, rng if sp == "train" else data.key_rng(k), train=(sp == "train"))
         else:
             img = data.phone_like(rgb, rng, a.augment) if sp == "train" else rgb
         batch_img.append(img)
@@ -317,13 +318,32 @@ def cmd_publish(a):
 
 
 def cmd_probe(a):
-    """시험용 여러 층 백본: 지금 배포된 백본(manifest.json + ONNX)에 중간 층 값을 꺼내 붙여요(가중치·계산은 그대로)."""
+    """시험용 여러 층 백본: 바탕 백본(ONNX)에 중간 층 값을 꺼내 붙여요(가중치·계산은 그대로).
+
+    지금 배포된 백본이 바탕 백본이면 안내서(manifest.json)로 확인해요. 중간 층을 쓰는 폰용 백본이면
+    보고서(report.json)의 backbone.from이 바탕 백본이에요(--onnx는 그 바탕 파일): 이름의 확인값 앞 8자리로 확인해요.
+    """
     man = json.loads(Path(a.manifest).read_text())
     b = man["backbone"]
-    if backbones.sha256(a.onnx) != b["sha256"]:
-        sys.exit("내려받은 백본 파일의 확인값이 안내서와 달라요.")
-    base = {**b, "name": b["id"].split("@")[0], "path": str(a.onnx), "file": b["url"].rsplit("/", 1)[-1]}
-    base.pop("url", None)
+    rep = json.loads(Path(a.report).read_text()) if getattr(a, "report", None) and Path(a.report).exists() else {}
+    frm = (rep.get("backbone") or {}).get("from")
+    digest = backbones.sha256(a.onnx)
+    if frm and frm != b["id"]:
+        if digest[:8] != frm.split("@")[-1]:
+            sys.exit(f"내려받은 바탕 백본 파일의 확인값({digest[:8]})이 {frm}과 달라요.")
+        import onnxruntime as ort
+
+        rb = rep["backbone"]
+        dim = int(ort.InferenceSession(str(a.onnx), providers=["CPUExecutionProvider"]).get_outputs()[0].shape[1])
+        fname = rb.get("base_file") or Path(a.onnx).name
+        base = {k: rb[k] for k in ("input", "output", "size", "mean", "std") if k in rb}
+        base.update({"id": frm, "name": frm.split("@")[0], "sha256": digest, "bytes": Path(a.onnx).stat().st_size, "dim": dim,
+                     "path": str(a.onnx), "file": fname, "license": rb.get("license"), "source": rb.get("source"), "cost": rb.get("cost", 1.0)})
+    else:
+        if digest != b["sha256"]:
+            sys.exit("내려받은 백본 파일의 확인값이 안내서와 달라요.")
+        base = {**b, "name": b["id"].split("@")[0], "path": str(a.onnx), "file": b["url"].rsplit("/", 1)[-1]}
+        base.pop("url", None)
     parts = layers.part_names(a.parts)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -333,11 +353,11 @@ def cmd_probe(a):
     spec = {**{k: v for k, v in base.items() if k != "check"}, "name": "probe", "id": f"probe@{digest[:8]}", "path": str(onnx_path),
             "file": onnx_path.name, "sha256": digest, "bytes": onnx_path.stat().st_size, "dim": dim, "parts": parts, "base": base}
     (out / "probe.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2))
-    print(f"[시험용 백본] {spec['id']}: 부분 {parts}, 길이 {dim} (바탕 {b['id']})")
+    print(f"[시험용 백본] {spec['id']}: 부분 {parts}, 길이 {dim} (바탕 {base['id']})")
 
 
 def cmd_plan(a):
-    n = big.plan(a.sources, a.jobs, a.out, dry=a.dry, per_class=a.per_class)
+    n = big.plan(a.sources, a.jobs, a.out, dry=a.dry, per_class=a.per_class, photo_jobs=a.photo_jobs)
     print(json.dumps(list(range(n))))
 
 
@@ -369,13 +389,16 @@ def main(argv=None):
     s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)
     s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
     s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)
-    s = sub.add_parser("probe"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--parts", default="final,cls3,cls5,cls7,cls9,mean5,mean9"); s.add_argument("--out", default="work/probe"); s.set_defaults(f=cmd_probe)
-    s = sub.add_parser("plan"); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--jobs", type=int, default=20); s.add_argument("--out", default="work/plan"); s.add_argument("--dry", action="store_true"); s.add_argument("--per-class", type=int, default=None); s.set_defaults(f=cmd_plan)
+    s = sub.add_parser("probe"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--report"); s.add_argument("--parts", default="final,cls3,cls5,cls7,cls9,mean5,mean9"); s.add_argument("--out", default="work/probe"); s.set_defaults(f=cmd_probe)
+    s = sub.add_parser("plan"); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--jobs", type=int, default=20); s.add_argument("--out", default="work/plan"); s.add_argument("--dry", action="store_true"); s.add_argument("--per-class", type=int, default=None); s.add_argument("--photo-jobs", type=int, default=1); s.set_defaults(f=cmd_plan)
     s = sub.add_parser("merge"); s.add_argument("--inputs", required=True, help="파일 이름 무늬(쉼표로 여러 개)"); s.add_argument("--out", required=True); s.set_defaults(f=cmd_merge)
     s = sub.add_parser("big"); s.add_argument("--embeds", required=True); s.add_argument("--probe-spec", required=True); s.add_argument("--probe-onnx", required=True)
     s.add_argument("--base-onnx", required=True); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--current"); s.add_argument("--out", default="dist")
     s.add_argument("--work", default="work/big"); s.add_argument("--repo", default="owner/repo"); s.add_argument("--version")
-    s.add_argument("--candidates", default="final,final+cls3,final+cls5,final+cls7,final+cls9,final+mean5,final+mean9,final+pca")
+    s.add_argument("--candidates", default="current,final+pca,final+cls7", help="current = 지금 배포된 보는 방식(본체를 다시 받지 않아요)")
+    s.add_argument("--current-blocks", help="지금 모델의 보는 방식 값(blocks.npz). 지금 백본이 바탕 백본이면 없어도 돼요")
+    s.add_argument("--rebalance", type=float, default=1.0, help="2차 학습에서 약한 폴더 무게를 얼마나 늘릴지(0이면 안 해요)")
+    s.add_argument("--force-view", help="이 보는 방식으로 정해서 학습(시험·손으로 고를 때)")
     s.add_argument("--pca", type=int, default=1280); s.add_argument("--sel-lams", type=float, nargs="+", default=[1e-4, 1e-3])
     s.add_argument("--min-gain-tpr", type=float, default=0.02); s.add_argument("--min-gain-auc", type=float, default=0.005)
     s.add_argument("--frontier-weight", type=float, default=1.5); s.add_argument("--hard-weight", type=float, default=1.5)

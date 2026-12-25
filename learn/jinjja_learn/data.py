@@ -87,42 +87,130 @@ def screen_like(rgb: np.ndarray, rng: np.random.Generator, train: bool) -> np.nd
 
     앱은 화면 사진을 가로 720픽셀로 줄여서 봐요. 세로 영상(쇼츠·틱톡)은 화면 가로를 가득 채우고,
     가로 영상은 화면에 작게(가로 405~720픽셀) 나와요. 플랫폼은 영상을 다시 압축해요(JPEG로 비슷하게).
-    학습 자료에는 무작위로 자막 글자와 오른쪽 버튼(좋아요·댓글 같은 동그라미)도 얹어요.
-    확인·시험 자료는 늘 같은 방법(세로 720, 가로 640, JPEG 85)으로만 줄여요.
+    그 위에 앱 화면처럼: 자막·아이디 글자, 오른쪽 버튼(동그라미), 아래쪽 어두운 그라데이션, 위쪽 상태 표시줄,
+    재생 막대, 밝기·대비·색 변화(화면 설정·HDR), 선명하게 만들기, 두 번 압축(다시 올린 영상)을 무작위로 얹어요.
+    train=False(확인·시험)는 rng를 자료마다 정해진 값으로 주면 같은 분포로 늘 같은 결과가 나와요.
     """
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
     im = Image.fromarray(np.ascontiguousarray(rgb[..., :3]))
     W, H = im.size
     portrait = H >= W
-    if train:
-        target = 720 if portrait else int(rng.integers(405, 721))
-    else:
-        target = 720 if portrait else 640
+    target = 720 if portrait else int(rng.integers(405, 721))
     if W > target:
         s = target / W
         im = im.resize((target, max(1, round(H * s))), Image.BILINEAR)
-    if train and rng.random() < 0.35:
-        d = ImageDraw.Draw(im)
-        w, h = im.size
-        if rng.random() < 0.6:  # 자막·설명 글자
-            y = int(h * rng.uniform(0.55, 0.9))
-            x = int(w * rng.uniform(0.03, 0.2))
-            n = int(rng.integers(6, 28))
-            text = "".join(chr(int(c)) for c in rng.integers(65, 91, n))
-            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                d.text((x + dx, y + dy), text, fill=(0, 0, 0))
-            d.text((x, y), text, fill=(255, 255, 255))
-        if portrait and rng.random() < 0.6:  # 오른쪽 버튼(동그라미)
-            r = max(6, int(w * 0.035))
-            cx = int(w * 0.92)
-            for k in range(int(rng.integers(2, 5))):
-                cy = int(h * (0.45 + 0.09 * k))
-                d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255), width=max(1, r // 4))
-    q = int(rng.integers(55, 91)) if train else 85
+    w, h = im.size
+    if rng.random() < 0.5:  # 밝기·대비·색(화면 밝기, 블루라이트 필터, HDR 톤)
+        im = ImageEnhance.Brightness(im).enhance(float(rng.uniform(0.88, 1.12)))
+        im = ImageEnhance.Contrast(im).enhance(float(rng.uniform(0.88, 1.12)))
+        im = ImageEnhance.Color(im).enhance(float(rng.uniform(0.85, 1.15)))
+    if rng.random() < 0.2:  # 플랫폼의 선명하게 만들기
+        im = im.filter(ImageFilter.UnsharpMask(radius=float(rng.uniform(0.8, 1.6)), percent=int(rng.integers(40, 120)), threshold=2))
+    if rng.random() < 0.4:  # 아래쪽 어두운 그라데이션(설명 글자 뒤)
+        g = int(h * rng.uniform(0.2, 0.35))
+        a = np.zeros((h, 1), np.float32)
+        a[h - g:, 0] = np.linspace(0, float(rng.uniform(0.35, 0.6)), g)
+        arr = np.asarray(im).astype(np.float32) * (1 - a[..., None])
+        im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(im)
+    if rng.random() < 0.45:  # 자막·설명 글자
+        y = int(h * rng.uniform(0.55, 0.9))
+        x = int(w * rng.uniform(0.03, 0.2))
+        n = int(rng.integers(6, 28))
+        text = "".join(chr(int(c)) for c in rng.integers(65, 91, n))
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            d.text((x + dx, y + dy), text, fill=(0, 0, 0))
+        d.text((x, y), text, fill=(255, 255, 255))
+    if rng.random() < 0.3:  # 아이디(@…)
+        n = int(rng.integers(5, 14))
+        d.text((int(w * 0.04), int(h * rng.uniform(0.78, 0.9))), "@" + "".join(chr(int(c)) for c in rng.integers(97, 123, n)), fill=(255, 255, 255))
+    if portrait and rng.random() < 0.45:  # 오른쪽 버튼(동그라미)
+        r = max(6, int(w * 0.035))
+        cx = int(w * 0.92)
+        for k in range(int(rng.integers(2, 5))):
+            cy = int(h * (0.45 + 0.09 * k))
+            d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=(255, 255, 255), width=max(1, r // 4))
+    if rng.random() < 0.25:  # 위쪽 상태 표시줄(시간·배터리)
+        bh = max(8, int(h * 0.03))
+        if rng.random() < 0.5:
+            d.rectangle((0, 0, w, bh), fill=(0, 0, 0))
+        d.text((int(w * 0.05), max(0, bh // 2 - 5)), f"{int(rng.integers(1, 13))}:{int(rng.integers(0, 60)):02d}", fill=(255, 255, 255))
+        d.rectangle((int(w * 0.86), bh // 3, int(w * 0.93), bh - bh // 3), outline=(255, 255, 255))
+    if rng.random() < 0.25:  # 재생 막대
+        yb = int(h * rng.uniform(0.93, 0.985))
+        d.line((0, yb, w, yb), fill=(150, 150, 150), width=2)
+        d.line((0, yb, int(w * rng.uniform(0.05, 0.95)), yb), fill=(255, 255, 255) if rng.random() < 0.5 else (255, 40, 80), width=2)
+    if rng.random() < 0.3:  # 두 번 압축(다시 올린 영상): 한 번 줄였다가 키우고 압축
+        q0 = int(rng.integers(50, 80))
+        buf0 = io.BytesIO()
+        small_ = im.convert("RGB").resize((max(1, int(w * 0.7)), max(1, int(h * 0.7))), Image.BILINEAR)
+        small_.save(buf0, format="JPEG", quality=q0)
+        im = Image.open(io.BytesIO(buf0.getvalue())).convert("RGB").resize((w, h), Image.BILINEAR)
+    q = int(rng.integers(55, 91))
     buf = io.BytesIO()
     im.convert("RGB").save(buf, format="JPEG", quality=q)
     return np.asarray(Image.open(io.BytesIO(buf.getvalue())).convert("RGB"))
+
+
+def key_rng(key: str) -> np.random.Generator:
+    """확인·시험 자료의 화면 흉내는 자료 이름마다 정해진 무작위(늘 같은 결과)."""
+    return np.random.default_rng(int(hashlib.sha1(key.encode()).hexdigest()[:12], 16))
+
+
+def video_frames_spread(blob: bytes, fracs=(0.3, 0.5, 0.7), max_side: int = 1280) -> list[np.ndarray]:
+    """영상 길이의 정한 지점(기본 30·50·70%)마다 장면 하나씩. 앱이 영상 하나에서 장면 여러 장을 모아 보는 것과 같게.
+
+    처음부터 차례로 풀다가 마지막 지점을 지나면 멈춰요(키프레임이 적은 영상도 장면을 여러 장 얻어요).
+    한 장면이 여러 지점에 걸리면(아주 짧은 영상) 한 번만 넣어요. 길이를 모르면 키프레임 방식(video_frames)으로 해요.
+    """
+    import av
+    from PIL import Image
+
+    def small(a: np.ndarray) -> np.ndarray:
+        if max(a.shape[:2]) <= max_side:
+            return a
+        im = Image.fromarray(a)
+        im.thumbnail((max_side, max_side), Image.BILINEAR)
+        return np.asarray(im)
+
+    try:
+        c = av.open(io.BytesIO(blob), mode="r")
+    except Exception:
+        return []
+    out: list[np.ndarray] = []
+    try:
+        vs = next((st for st in c.streams if st.type == "video"), None)
+        if vs is None:
+            return []
+        dur = float(vs.duration * vs.time_base) if vs.duration and vs.time_base else (float(c.duration) / 1e6 if c.duration else 0.0)
+        if dur <= 0:
+            c.close()
+            return video_frames(blob, len(fracs), max_side)
+        targets = sorted(float(f) * dur for f in fracs)
+        i = 0
+        last = None
+        for fr in c.decode(vs):
+            last = fr
+            if fr.time is None:
+                continue
+            t = float(fr.time)
+            if i < len(targets) and t >= targets[i]:
+                out.append(small(fr.to_ndarray(format="rgb24")))
+                while i < len(targets) and t >= targets[i]:
+                    i += 1
+            if i >= len(targets):
+                break
+        if not out and last is not None:
+            out.append(small(last.to_ndarray(format="rgb24")))
+    except Exception:
+        pass
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+    return out
 
 
 def video_frames(blob: bytes, k: int = 2, max_side: int = 1280) -> list[np.ndarray]:
@@ -241,6 +329,9 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
     # by_src: 같은 원본 영상(src 칸)에서 나온 영상(창 나누기, 다시 만든 쌍둥이 등)은 학습·확인·시험 중 한 곳에만 가게 해요.
     by_src = bool(src.get("split_by_src", False))
     k = int(src.get("frames", 2))
+    # frames_mode "spread": 영상 길이의 여러 지점에서 장면을 하나씩(키프레임이 적은 영상도 k장)
+    spread = src.get("frames_mode") == "spread"
+    fracs = tuple(src.get("fracs") or np.linspace(0.3, 0.7, k).round(3).tolist())
     files = _video_files(src)
     rng = np.random.default_rng(seed)
     tmp = tempfile.mkdtemp(prefix="jinjja-video-")
@@ -281,7 +372,7 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
                             blob = blob.get("bytes")
                         if y is None or not blob:
                             continue
-                        frames = video_frames(blob, k)
+                        frames = video_frames_spread(blob, fracs) if spread else video_frames(blob, k)
                         if not frames:
                             bad += 1
                             continue
@@ -353,6 +444,10 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
     shard_scan = per * 40 if n_shards == 1 else int(src.get("shard_scan", cap * 6))
     limit = int(src.get("max_scan", per * 40))
     order = np.random.default_rng(seed).permutation(n_shards)
+    # part [k, m]: 여러 컴퓨터가 나눠 읽을 때 조각 번호 % m == k 인 조각만 읽어요(서로 겹치지 않게)
+    if src.get("part") and n_shards > 1:
+        k_, m_ = int(src["part"][0]), int(src["part"][1])
+        order = np.asarray([si for si in order if int(si) % m_ == k_], dtype=int)
     scanned, errors, used = 0, 0, 0
     for si in order:
         if (want[0] <= 0 and want[1] <= 0) or scanned >= limit:

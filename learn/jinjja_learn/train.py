@@ -289,7 +289,7 @@ def video_thr(thr: dict) -> dict:
     return thr
 
 
-def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100, keys=None):
+def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100, keys=None, fpr_ai: float = 0.02):
     """X: (N, D) 길이 1 요약값, y: 0/1, split: 'train'/'val'/'test', w: 자료별 무게(기여 자료는 낮게)
     keys: 자료 이름(영상 장면은 '영상키#번호'). 있으면 영상용 기준값(vsus·vai·vlow)도 정해요."""
     X = np.asarray(X, np.float64 if np.shape(X)[1] <= BIG_D else np.float32)
@@ -314,7 +314,7 @@ def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), ancho
     z_va = X[va] @ theta[:-1] + theta[-1]
     T = fit_temperature(z_va, y[va], c_va)
     p_va = sigmoid(z_va / T)
-    thr = thresholds(p_va, y[va])
+    thr = thresholds(p_va, y[va], fpr_ai=fpr_ai)
     if keys is not None:
         kv = [str(k) for k, m in zip(keys, va) if m]
         gv = [g for g, m in zip(groups, va) if m]
@@ -385,7 +385,10 @@ def is_video_group(g: str) -> bool:
     return g.startswith("v:") or g.startswith("holdout:v:")
 
 
-def train_dual(X, y, split, groups, keys, w=None, min_video_train: int = 200):
+PHOTO_FPR_AI = 0.015  # 사진 알림: 확인 자료에서 진짜 사진의 1.5%만 넘게(시험에서 2% 안쪽이 되게, 사진 확인 자료가 적어 흔들려요)
+
+
+def train_dual(X, y, split, groups, keys, w=None, min_video_train: int = 200, photo_fpr_ai: float = PHOTO_FPR_AI):
     """사진 머리와 영상 머리를 따로 배워요.
 
     하나의 머리로 사진(OpenFake)과 영상 장면을 함께 배우면, 영상은 좋아져도 사진이 나빠졌어요(AUC 0.947 → 0.875).
@@ -402,7 +405,7 @@ def train_dual(X, y, split, groups, keys, w=None, min_video_train: int = 200):
     contrib = np.asarray([g == "contrib" for g in groups])
     ip = np.flatnonzero(~vid)
     iv = np.flatnonzero(vid | contrib)
-    res_p = train_head(X[ip], y[ip], split[ip], [groups[i] for i in ip], w[ip])
+    res_p = train_head(X[ip], y[ip], split[ip], [groups[i] for i in ip], w[ip], fpr_ai=photo_fpr_ai)
     res_v = None
     if ((split[iv] == "train") & vid[iv]).sum() >= min_video_train:
         res_v = train_head(X[iv], y[iv], split[iv], [groups[i] for i in iv], w[iv], keys=[keys[i] for i in iv])

@@ -1,0 +1,26 @@
+name: 공개 데이터셋 살펴보기
+
+# 학습에 쓸 공개 영상 데이터셋의 폴더별 개수·라이선스·생성기를 확인해요(영상은 받지 않아요).
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'Hugging Face 데이터셋 이름'
+        default: 'nakas/gpttrace-video-v1'
+
+permissions:
+  contents: read
+
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install huggingface_hub pyarrow fsspec
+      - run: python learn/scripts/hf_survey.py --repo "${{ inputs.repo }}"

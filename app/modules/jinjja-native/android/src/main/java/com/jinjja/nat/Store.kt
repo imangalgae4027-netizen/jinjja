@@ -10,7 +10,7 @@ import java.nio.channels.FileLock
 //   model.onnx  백본 AI 모델            model.json  백본 사양(입력 크기, 평균·표준편차)
 //   head.json   판정 머리(전역+이 폰 보정) config.json 감시 설정(대상 앱, 간격, 문구 목록)
 //   queue.jsonl 앱이 배울 예시(서비스→앱)  alerts.jsonl 알림 기록   thumbs/ 알림 미리보기 사진
-//   watch.json  살펴보기 상태(서비스→앱)  stop.flag 끄기 요청(앱→서비스)  crash-*.txt 앱이 멈춘 원인
+//   watch.json  살펴보기 상태(서비스→앱)  pause.flag 앱에서 끔·쉬는 중(앱→서비스)  crash-*.txt 앱이 멈춘 원인
 //   engine.json AI 엔진의 꺼짐 기록과 고른 계산 방식   engine-op.json AI 엔진이 지금 하는 일(꺼지면 남아요)
 // 살펴보기(:watch)와 AI 엔진(:engine)은 앱과 다른 프로세스에서 돌아요. 그래서 같은 파일을 고칠 때는 파일 잠금으로 서로 기다려요.
 object Store {

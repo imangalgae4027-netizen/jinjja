@@ -104,6 +104,18 @@ if [ "$SDK" -ge 30 ]; then
   echo "$w" > "$OUT/watch.json"
   if echo "$w" | grep -q '"engine":"ok'; then log "항상 살펴보기 엔진 점검: 통과 $(echo "$w" | grep -o '"engine":"[^"]*"')"
   else log "항상 살펴보기 엔진 점검: 실패 ${w:-'(watch.json 없음)'}"; problems=$((problems+1)); fi
+  # 앱에서 끄기(1.4.4부터): 접근성 스위치는 켠 채로 살펴보기만 쉬고, 다시 켜면 설정에 가지 않고 바로 돌아야 해요.
+  sh_ "echo $(date +%s)000 > $D/pause.flag"
+  sh_ am start -a android.intent.action.DIAL >/dev/null
+  for i in $(seq 1 10); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":true' && break; done
+  en=$(sh_ settings get secure enabled_accessibility_services)
+  if echo "$w" | grep -q '"paused":true' && echo "$en" | grep -q ScreenWatchService; then log "앱에서 끄기(쉬기): 통과(접근성은 켜진 채)"
+  else log "앱에서 끄기(쉬기): 실패 ${w:-'(watch.json 없음)'} / 접근성: $en"; problems=$((problems+1)); fi
+  sh_ "rm -f $D/pause.flag"
+  sh_ am start -a android.intent.action.DIAL >/dev/null
+  for i in $(seq 1 10); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":false' && break; done
+  if echo "$w" | grep -q '"paused":false' && echo "$w" | grep -q '"running":true'; then log "앱에서 다시 켜기(설정 없이): 통과"
+  else log "앱에서 다시 켜기(설정 없이): 실패 ${w:-'(watch.json 없음)'}"; problems=$((problems+1)); fi
   sleep 8
   adb exec-out screencap -p > "$OUT/watch.png" 2>/dev/null
   sh_ "dumpsys activity exit-info $PKG" > "$OUT/exit-info.txt"

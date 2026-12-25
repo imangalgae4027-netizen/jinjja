@@ -119,7 +119,7 @@ function Main() {
   const refresh = useCallback(() => {
     safely('sync', () => { syncFromMonitor(); });
     const st = monitorState();
-    if (st.enabled && !st.running) { if (!enabledAt.current) enabledAt.current = Date.now(); } else enabledAt.current = 0;
+    if (st.enabled && !st.running && !st.paused) { if (!enabledAt.current) enabledAt.current = Date.now(); } else enabledAt.current = 0;
     if (st.running) setTried(false);
     setMon(st);
     setEngineResting(!!engineState()?.broken);
@@ -168,9 +168,9 @@ function Main() {
     return () => clearInterval(t);
   }, [refresh]);
 
-  // 끄기를 누른 뒤 꺼질 때까지(최대 15초) '끄는 중'으로 보여요.
+  // 끄기를 누른 뒤 쉬기로 바뀔 때까지(보통 바로, 최대 15초) '끄는 중'으로 보여요.
   useEffect(() => {
-    if (stopping && (!mon.enabled || Date.now() - stopping > 15000)) setStopping(0);
+    if (stopping && (!mon.running || !mon.enabled || mon.paused || Date.now() - stopping > 15000)) setStopping(0);
   }, [mon, stopping]);
 
   // 알림·화면 구석 표시에서 앱을 열었을 때: jinjja://alert/<id> → 알림 기록, jinjja://monitor → 맨 위

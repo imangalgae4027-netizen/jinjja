@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 // 화면 사진은 메모리에서 바로 버려요. 알림을 띄운 장면만 작은 미리보기를 이 폰에 남겨요(밖으로 안 보내요).
 // 다른 앱을 대신 누르거나 조작하지 않아요(그런 기능은 아예 신청하지 않았어요).
 // 앱 화면과 다른 프로세스(:watch)에서 돌아요. 앱이 꺼져도 살펴보기는 계속되고, 메모리도 적게 써요.
-// 앱과는 파일로 이야기해요: 상태는 watch.json에 쓰고, 끄기 요청은 stop.flag로 받아요.
+// 앱과는 파일로 이야기해요: 상태는 watch.json에 쓰고, 앱에서 끄면 pause.flag가 생겨 쉬어요(접근성은 켠 채로).
 // AI 모델 돌리기와 글자 읽기는 AI 엔진(:engine)에 맡겨요. 엔진이 휴대폰 사정으로 꺼져도 살펴보기는 꺼지지 않아요.
 // 어떤 오류가 나도 서비스가 죽지 않게 모든 일을 try로 감싸요(죽으면 안드로이드가 다시 켜 주지 않아요).
 class ScreenWatchService : AccessibilityService() {
@@ -64,6 +64,10 @@ class ScreenWatchService : AccessibilityService() {
     fun emit(name: String, body: Map<String, Any?>) {
       try { listener?.invoke(name, body) } catch (ex: Throwable) {}
     }
+
+    // 앱에서 '끄기'를 누르면 생기는 파일(접근성은 켠 채로 살펴보기만 쉬어요)
+    const val PAUSE_FLAG = "pause.flag"
+    private const val PAUSE_POLL_MS = 1500L
 
     // 접근성에서 켜져 있는지 휴대폰 설정 값으로 확인해요.
     fun enabled(ctx: Context): Boolean {
@@ -122,6 +126,9 @@ class ScreenWatchService : AccessibilityService() {
   private var pendingScene = -1L
   private var pendingAt = 0L
   private var pendingPhoto = 0.0
+  // 앱에서 '끄기'를 누르면 pause.flag가 생겨요. 접근성은 켠 채로 두고 살펴보기만 쉬어요.
+  // 그래서 다시 켤 때 휴대폰 설정에 갈 필요가 없어요(처음 한 번만 켜면 돼요). 쉬는 동안은 화면을 보지 않고 표시도 숨겨요.
+  private var paused = false
 
   override fun onCreate() {
     super.onCreate()
@@ -144,13 +151,14 @@ class ScreenWatchService : AccessibilityService() {
     try { reloadConfig() } catch (e: Throwable) {}
     try { badge = Badge(this) { openApp() } } catch (e: Throwable) { badge = null; Log.w(TAG, "badge", e) }
     listenScreen()
-    try { Engine.bind(this) } catch (e: Throwable) {}
+    paused = pauseWanted()
+    if (!paused) try { Engine.bind(this) } catch (e: Throwable) {}
     running = true
-    reason = ""
+    reason = if (paused) "앱에서 껐어요." else ""
     since = System.currentTimeMillis()
     scans = 0
     alerts = 0
-    Store.delete(this, "stop.flag")
+    Store.delete(this, "stop.flag") // 예전(1.4.3까지) 끄기 요청이 남아 있으면 지워요
     saveState(true)
     emit("onMonitor", mapOf("running" to true, "reason" to ""))
     schedule(600)
@@ -166,15 +174,38 @@ class ScreenWatchService : AccessibilityService() {
         .put("running", running).put("pid", Process.myPid()).put("since", since)
         .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
         .put("model", engineNote.take(300)).put("engine", engineCheck.take(200))
-        .put("inferMs", inferMs).put("sceneMs", sceneMs).toString())
+        .put("inferMs", inferMs).put("sceneMs", sceneMs).put("paused", paused).toString())
     } catch (e: Throwable) {
     }
   }
 
-  // 앱에서 '끄기'를 누르면 stop.flag에 그 시각을 써요. 이 서비스가 켜진 뒤의 요청만 따라요.
-  private fun stopRequested(): Boolean {
-    val t = Store.readText(this, "stop.flag")?.trim()?.toLongOrNull() ?: return false
-    return t >= since
+  private fun pauseWanted(): Boolean = Store.file(this, PAUSE_FLAG).exists()
+
+  // 쉬기 시작: 표시를 숨기고, 장면 기록을 비우고, AI 엔진도 놓아 줘요(메모리·배터리를 아껴요).
+  private fun enterPause() {
+    paused = true
+    setVisible(false)
+    shownState = -1
+    shownText = ""
+    prevGrid = null
+    hasHash = false
+    sceneLogits.clear()
+    pendingScene = -1L
+    labelText = ""
+    try { Engine.unbind() } catch (e: Throwable) {}
+    reason = "앱에서 껐어요."
+    saveState(true)
+    emit("onMonitor", mapOf("running" to false, "reason" to reason))
+  }
+
+  // 다시 켜기: 앱에서 '켜기'를 누르면 pause.flag가 없어지고, 몇 초 안에(다른 앱을 열면 바로) 다시 살펴봐요.
+  private fun leavePause() {
+    paused = false
+    reason = ""
+    since = System.currentTimeMillis()
+    try { Engine.bind(this) } catch (e: Throwable) {}
+    saveState(true)
+    emit("onMonitor", mapOf("running" to true, "reason" to ""))
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -290,12 +321,13 @@ class ScreenWatchService : AccessibilityService() {
   @RequiresApi(30)
   private fun stepInner() {
     if (!running) return
-    if (stopRequested()) {
-      Store.delete(this, "stop.flag")
-      reason = "앱에서 껐어요."
-      try { disableSelf() } catch (e: Throwable) { shutdown("앱에서 껐어요.") }
+    if (pauseWanted()) {
+      if (!paused) enterPause()
+      saveState()
+      schedule(PAUSE_POLL_MS)
       return
     }
+    if (paused) leavePause()
     saveState()
     if (inFlight) { schedule(cfg.intervalMs); return }
     reloadConfig()

@@ -130,6 +130,8 @@ export async function startMonitoring(): Promise<StartResult> {
   await askNotifications();
   writeConfig();
   syncHead(); // 모델이 있으면 판정 기준(head.json)을 바로 써 둬요.
+  // 앱에서 꺼 둔(쉬는) 살펴보기를 깨워요. 접근성은 처음 한 번만 켜면 되고, 그다음부터는 설정에 안 가도 돼요.
+  try { Native.startWatch?.(); } catch { /* 예전 앱이면 없어요 */ }
   const st = monitorState();
   if (st.running) return 'ok';
   if (st.enabled) return 'stuck';
@@ -142,12 +144,13 @@ export async function notificationsAllowed(): Promise<boolean> {
   try { return await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS); } catch { return true; }
 }
 
-// 끄기: 살펴보기가 몇 초 안에 스스로 꺼져요(휴대폰 설정의 접근성 스위치도 함께 꺼져요).
+// 끄기: 접근성 스위치는 켠 채로 두고 살펴보기만 쉬어요(화면을 보지 않고 표시도 숨겨요).
+// 다시 켤 때는 앱에서 '켜기'만 누르면 돼요. 완전히 끄려면 휴대폰 설정 → 접근성에서 끄면 돼요.
 export function stopMonitoring() {
   try { Native?.stopWatch(); } catch { /* 이미 꺼져 있어요 */ }
 }
 
-const OFF: MonitorState = { running: false, enabled: false, reason: '', since: 0, scans: 0, alerts: 0 };
+const OFF: MonitorState = { running: false, enabled: false, paused: false, reason: '', since: 0, scans: 0, alerts: 0 };
 
 export function monitorState(): MonitorState {
   try { return Native ? { ...OFF, ...Native.monitorState() } : OFF; } catch { return OFF; }

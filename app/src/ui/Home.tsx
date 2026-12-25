@@ -15,6 +15,7 @@ export type Phase = 'off' | 'starting' | 'stopping' | 'on' | 'stuck';
 // 화면 상태를 하나로 정리해요. stuckMs: 접근성은 켜졌는데 돌지 않은 시간
 export function phaseOf(st: MonitorState, stuckMs: number): Phase {
   if (st.running) return 'on';
+  if (st.paused) return 'off'; // 앱에서 꺼 둔 상태(접근성은 켜져 있어서 켜기만 누르면 돼요)
   if (st.enabled) return stuckMs >= 8000 ? 'stuck' : 'starting';
   return 'off';
 }
@@ -38,7 +39,9 @@ export function StatusCard({
     starting: { dot: p.acc, halo: p.accSoft, title: '켜는 중이에요', sub: '잠시만 기다려 주세요.' },
     stopping: { dot: p.na, halo: p.greybg, title: '끄는 중이에요', sub: '몇 초 걸려요.' },
     stuck: { dot: p.amber, halo: p.amberbg, title: '살펴보기가 멈춰 있어요', sub: "앱이 갑자기 꺼지면 휴대폰이 살펴보기를 멈춰 둬요. 설정에서 '진짜일까 자동 살펴보기'를 껐다가 다시 켜 주세요." },
-    off: { dot: p.na, halo: p.greybg, title: '꺼져 있어요', sub: '켜 두면 유튜브·틱톡·인스타그램 등 어떤 앱을 보든, 화면 구석에 AI 판단을 계속 보여 드려요.' },
+    off: st.paused
+      ? { dot: p.na, halo: p.greybg, title: '꺼져 있어요', sub: '켜기만 누르면 바로 다시 지켜봐요. 휴대폰 설정에 다시 갈 필요 없어요.' }
+      : { dot: p.na, halo: p.greybg, title: '꺼져 있어요', sub: '켜 두면 유튜브·틱톡·인스타그램 등 어떤 앱을 보든, 화면 구석에 AI 판단을 계속 보여 드려요.' },
   }[phase];
   const progress = model.busy ? pct(model.busy) : null;
 
@@ -112,7 +115,7 @@ export function StatusCard({
       ) : null}
 
       {/* 설정에 다녀왔는데 아직 안 켜졌으면 무엇을 누르면 되는지 보여 줘요 */}
-      {phase === 'off' && tried ? (
+      {phase === 'off' && tried && !st.paused ? (
         <View style={[s.help, { borderColor: p.rule }]}>
           <Text style={[s.helpTitle, { color: p.ink }]}>아직 안 켜졌어요</Text>
           {['켜기를 누르면 휴대폰 설정의 접근성 화면이 열려요.', "'설치된 앱'(또는 '설치된 서비스')을 눌러요.", "'진짜일까 자동 살펴보기'를 켜고 '허용'을 눌러요."].map((t, i) => (

@@ -16,7 +16,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 // 자바스크립트에서 부르는 기능 (app/modules/jinjja-native/index.ts)
-// 항상 살펴보기는 다른 프로세스(:watch)에서 돌아서, 상태·끄기는 파일(watch.json, stop.flag)로 주고받아요.
+// 항상 살펴보기는 다른 프로세스(:watch)에서 돌아서, 상태·쉬기는 파일(watch.json, pause.flag)로 주고받아요.
 class JinjjaNativeModule : Module() {
   private val ctx: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
@@ -183,10 +183,18 @@ class JinjjaNativeModule : Module() {
       }
     }
 
-    // 앱에서 끄기: 끄기 요청을 파일에 남기면, 살펴보기가 몇 초 안에 스스로 꺼져요.
+    // 앱에서 끄기: 접근성은 켠 채로 두고 살펴보기만 쉬어요(pause.flag). 다시 켤 때 휴대폰 설정에 안 가도 돼요.
     Function("stopWatch") {
-      Store.writeText(ctx, "stop.flag", System.currentTimeMillis().toString())
+      Store.writeText(ctx, ScreenWatchService.PAUSE_FLAG, System.currentTimeMillis().toString())
+      Store.delete(ctx, "stop.flag")
       true
+    }
+
+    // 앱에서 켜기: 쉬던 살펴보기를 깨워요. 접근성이 켜져 있으면 true(그러면 설정에 갈 필요가 없어요).
+    Function("startWatch") {
+      Store.delete(ctx, ScreenWatchService.PAUSE_FLAG)
+      Store.delete(ctx, "stop.flag")
+      ScreenWatchService.enabled(ctx)
     }
 
     Function("monitorState") {
@@ -194,9 +202,11 @@ class JinjjaNativeModule : Module() {
       val j = Store.readJson(ctx, "watch.json")
       val pid = j?.optInt("pid", 0) ?: 0
       val alive = j != null && j.optBoolean("running", false) && Diag.alive(ctx, pid, ctx.getPackageName() + ":watch")
+      val paused = Store.file(ctx, ScreenWatchService.PAUSE_FLAG).exists()
       mapOf(
-        "running" to (enabled && alive),
+        "running" to (enabled && alive && !paused),
         "enabled" to enabled,
+        "paused" to (enabled && paused),
         "reason" to (j?.optString("reason", "") ?: ""),
         "since" to (j?.optLong("since", 0L) ?: 0L).toDouble(),
         "scans" to (j?.optInt("scans", 0) ?: 0),

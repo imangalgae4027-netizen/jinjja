@@ -361,6 +361,10 @@ def run(a, log=print) -> dict:
         if gain_tpr >= a.min_gain_tpr or gain_auc >= a.min_gain_auc:
             chosen = best
         log(f"[고르기] 가장 좋은 후보 {best}: 확인 자료에서 잡아냄 {gain_tpr:+.4f}, AUC {gain_auc:+.4f} → {'바꿔요' if chosen == best else '지금 방식 그대로(본체를 다시 받지 않아요)'}")
+    n_photo_tr0 = int(((~vid) & (split == "train")).sum())
+    if chosen != "current" and n_photo_tr0 < a_min_photo(a) and not _is_final_only(blocks_cur):
+        log("[고르기] 사진 자료가 모자라 사진 머리를 새로 배울 수 없어서, 보는 방식은 지금 그대로 둬요.")
+        chosen = "current"
     force = getattr(a, "force_view", None)
     if force:
         if force not in tried:

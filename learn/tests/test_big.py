@@ -115,6 +115,19 @@ class LayerGraphs(unittest.TestCase):
         layers.save_blocks(blocks, self.tmp / "b.npz")
         self.assertEqual([b["parts"] for b in layers.load_blocks(self.tmp / "b.npz")], [["final"]])
 
+    def test_photo_head_carries_over_exactly(self):
+        """새 방식에서도 지금 사진 머리를 그대로 쓸 수 있어요: 첫 묶음(final) 자리에 무게 × √k"""
+        parts = ["final", "cls5", "mean5"]
+        layers.build_probe(self.info["path"], self.tmp / "probe3.onnx", parts)
+        raw = self._run(self.tmp / "probe3.onnx")
+        blocks = [layers.fit_block(raw, parts, c, np.ones(len(raw), bool)) for c in (["final"], ["cls5"], ["mean5"])]
+        F = layers.features(raw, parts, blocks)
+        F0 = layers.l2(raw[:, :768])
+        w_old = np.random.default_rng(3).normal(0, 1, 768)
+        w_new = np.zeros(F.shape[1])
+        w_new[:768] = w_old * np.sqrt(len(blocks))
+        np.testing.assert_allclose(F0 @ w_old, F @ w_new, rtol=1e-4, atol=1e-5)
+
     def test_bad_part_name(self):
         with self.assertRaises(ValueError):
             layers.part_names("final,cls")

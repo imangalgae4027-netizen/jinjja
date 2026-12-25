@@ -22,7 +22,7 @@ from . import backbones, check, data, layers, pack, train
 
 # 보고서에 따로 보여 줄 '가장 진짜 같은 최신 생성기' 묶음(폴더 이름으로 찾아요)
 FAMILIES = {
-    "Veo": r"veo", "Sora": r"sora", "Kling": r"kling-(v?[2-9]|video-4|3|4)|kling-2|kling-v3|kling-4", "Seedance": r"seedance",
+    "Veo": r"veo", "Sora": r"(?<!open)(?<!open-)sora", "Kling": r"kling-(v?[2-9]|video-4|3|4)|kling-2|kling-v3|kling-4", "Seedance": r"seedance",
     "Wan(2.5 이상)": r"wan-(2-[5-9]|3)", "Hailuo": r"hailuo", "Vidu": r"vidu-q", "Gemini": r"gemini", "말하는 사람(Ovi)": r"ovi-javis",
 }
 HARD_REAL = r"hardneg|hardreal|physiq|blender|screenrec|dashcam|game"
@@ -344,6 +344,25 @@ def publish(ctx: dict, a, log=print) -> dict:
     else:
         spec = deploy_backbone(a.base_onnx, base_spec, ctx["blocks"], chosen, a.work, a.probe_onnx, probe["parts"], log)
         hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
+        oh = ctx["old_head_json"]
+        if oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"]:
+            # 새 방식의 첫 묶음은 지금 백본 출력(길이 1)이고, 앱이 전체를 길이 1로 맞추면 묶음마다 1/√k배가 돼요.
+            # 그래서 지금 사진 머리의 무게를 √k배 해서 첫 묶음 자리에 넣고 나머지를 0으로 두면, 사진 판단이 지금과 똑같아요.
+            k = len(ctx["blocks"])
+            ph = pack.read_head(Path(a.current) / "head.json")
+            w = np.zeros(F.shape[1])
+            w[:layers.WIDTH] = ph["w"] * math.sqrt(k)
+            te = np.flatnonzero(np.asarray(ctx["split"])[ip] == "test")
+            p_old = train.sigmoid((ctx["F0"][ip][te].astype(np.float64) @ ph["w"] + ph["b"]) / ph["T"])
+            p_new = train.sigmoid((F[ip][te].astype(np.float64) @ w + ph["b"]) / ph["T"])
+            diff = float(np.abs(p_old - p_new).max()) if len(te) else 0.0
+            if diff < 1e-3:
+                hj = {**hj, "w": pack.b64(w.astype("<f4")), "b": ph["b"], "T": ph["T"], "thr": ph["thr"], "metrics": old["photo"]}
+                new_parts = {**new_parts, "photo": old["photo"]}
+                photo_kept = True
+                log(f"[사진 머리] 지금 것이 더 좋아서 새 방식으로 옮겨 그대로 써요(AUC {old['photo']['auc']}, 차이 {diff:.2e}).")
+            else:
+                log(f"[사진 머리] 지금 것을 옮기지 못했어요(차이 {diff:.2e}).")
 
     # 관문: 이번 학습의 목표인 영상(장면 모아서)을 기본 점수로, 사진은 떨어지지 않았는지 봐요.
     old_parts = {k: v for k, v in (("photo", old.get("photo")), ("video", (old.get("video") or {}).get("video"))) if v}

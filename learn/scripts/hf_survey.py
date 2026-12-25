@@ -33,7 +33,7 @@ def table_rows(md: str) -> list[dict]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="nakas/gpttrace-video-v1")
-    ap.add_argument("--peek", type=int, default=24, help="폴더마다 meta를 볼 줄 수")
+    ap.add_argument("--peek", type=int, default=100, help="폴더마다 meta를 볼 줄 수")
     a = ap.parse_args()
 
     from huggingface_hub import HfApi, HfFileSystem, hf_hub_download
@@ -59,13 +59,15 @@ def main() -> None:
     print("=== 폴더별 (이름 | 안내문 표 내용 | 조각 수 | gen | domain 상위 | meta 예시 키)")
     for g in sorted(shards):
         info = by.get(g, {})
-        gen, dom, keys, res = "?", "?", "", ""
+        gen, dom, keys, res, src_info = "?", "?", "", "", ""
         try:
             path = f"datasets/{a.repo}/{sorted(shards[g])[0]}"
             with fs.open(path, "rb", block_size=1 << 20) as fh:
                 pf = pq.ParquetFile(fh)
-                cols = [c for c in ("gen", "domain", "meta", "label", "licence") if c in pf.schema_arrow.names]
+                cols = [c for c in ("gen", "domain", "meta", "label", "licence", "src", "id") if c in pf.schema_arrow.names]
                 t = pf.read_row_group(0, columns=cols).to_pylist()[: a.peek]
+            srcs = [str(x.get("src")) for x in t]
+            src_info = f"src 서로 다른 값 {len(set(srcs))}/{len(srcs)} 예: {srcs[0][:70] if srcs else ''} | id 예: {str(t[0].get('id'))[:40] if t else ''}"
             gens = collections.Counter(str(x.get("gen")) for x in t)
             doms = collections.Counter(str(x.get("domain")) for x in t)
             gen = ",".join(k for k, _ in gens.most_common(2))
@@ -87,7 +89,7 @@ def main() -> None:
                     return v
             return "?"
         lab = pick("real / ai"); rows_n = pick("rows"); v8 = pick("used to train"); lic = pick("licence class")
-        print(f"ROW {g} | {lab} | rows={rows_n} | v8={v8} | lic={lic[:60]} | 조각 {len(shards[g])} | gen={gen} | domain={dom} | {res} | keys={keys}")
+        print(f"ROW {g} | {lab} | rows={rows_n} | v8={v8} | lic={lic[:60]} | 조각 {len(shards[g])} | gen={gen} | domain={dom} | {res} | keys={keys} | {src_info}")
 
 
 if __name__ == "__main__":

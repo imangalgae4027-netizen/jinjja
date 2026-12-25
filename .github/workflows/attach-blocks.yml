@@ -35,5 +35,5 @@ jobs:
           find rep -maxdepth 4 -type f | head -20
           F=$(find rep -name blocks.npz | head -1)
           [ -n "$F" ] || { echo "blocks.npz가 없어요"; exit 1; }
-          python3 -c "import numpy as np,json,sys;z=np.load(sys.argv[1]);print(json.loads(str(z['meta'])), z.files)" "$F"
+          ls -la "$F"
           gh release upload "${{ inputs.tag }}" "$F" --clobber

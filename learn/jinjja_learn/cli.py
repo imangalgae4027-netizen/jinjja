@@ -64,6 +64,9 @@ def cmd_embed(a):
             img = data.screen_like(rgb, rng if sp == "train" else data.key_rng(k), train=(sp == "train"))
         else:
             img = data.phone_like(rgb, rng, a.augment) if sp == "train" else rgb
+            if sp == "train" and rng.random() < data.PHOTO_EDIT_P:  # 사진도 가끔 편집(모자이크·흐림·자막·로고)해서 배워요
+                from PIL import Image as _I
+                img = np.asarray(data.edit_like(_I.fromarray(np.ascontiguousarray(img[..., :3])), rng))
         batch_img.append(img)
         batch_meta.append((yy, g, k, sp))
         if len(batch_img) >= 32:

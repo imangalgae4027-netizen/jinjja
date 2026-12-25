@@ -23,9 +23,17 @@ class Config(
   val ocrEveryMs: Long = 6_000L,        // 화면 글자 읽기는 새 장면일 때, 이 간격보다 자주 하지 않아요
   val burst: Int = 3,                   // 새 영상은 장면 몇 개를 잇달아 보고 모아서 판단해요
   val marks: List<Pair<String, Set<String>>> = DEFAULT_MARKS, // AI 생성기 워터마크(이름, 맞춰 볼 글자들)
+  val videoApps: Set<String> = DEFAULT_VIDEO_APPS, // 영상만 나오는 앱(틱톡·유튜브): 첫 장면부터 영상 머리로 봐요
+  val stillMs: Long = 900L,             // 피드 속 화면 일부: 이만큼 지나도 그대로면 사진으로 보고 사진 머리 점수를 보여요
 ) {
   companion object {
     private fun squash(s: String) = s.replace(Regex("\\s+"), "").lowercase()
+
+    // 영상만 나오는 앱. 화면 일부(위아래 제목 띠가 있는 편집 영상)여도 첫 장면부터 영상 머리로 판단해요.
+    val DEFAULT_VIDEO_APPS = setOf(
+      "com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.zhiliaoapp.musically.go", // 틱톡, 틱톡 라이트
+      "com.google.android.youtube", "com.google.android.apps.youtube.kids", // 유튜브, 유튜브 키즈
+    )
 
     // AI 영상·사진 생성기가 화면에 남기는 워터마크 글자. 앱의 src/core/scam.ts AI_MARKS와 같아요.
     // 한 줄이 워터마크 글자'만'일 때만 맞다고 봐요(@아이디는 빼고 봐요). 긴 문장 속 단어는 세지 않아요.
@@ -78,6 +86,8 @@ class Config(
       o.optJSONArray("hard")?.let { a -> for (i in 0 until a.length()) hard.add(a.getString(i)) }
       val exclude = HashSet<String>()
       o.optJSONArray("exclude")?.let { a -> for (i in 0 until a.length()) exclude.add(a.getString(i)) }
+      val videoApps = HashSet<String>()
+      o.optJSONArray("videoApps")?.let { a -> for (i in 0 until a.length()) videoApps.add(a.getString(i)) }
       return Config(
         targets, names,
         o.optLong("intervalMs", 1200L).coerceIn(800L, 60_000L),
@@ -95,6 +105,8 @@ class Config(
         o.optLong("ocrEveryMs", 6_000L).coerceIn(3_000L, 300_000L),
         o.optInt("burst", 3).coerceIn(1, 6),
         if (marks.isEmpty()) DEFAULT_MARKS else marks,
+        if (videoApps.isEmpty()) DEFAULT_VIDEO_APPS else videoApps,
+        o.optLong("stillMs", 900L).coerceIn(300L, 5_000L),
       )
     }
   }

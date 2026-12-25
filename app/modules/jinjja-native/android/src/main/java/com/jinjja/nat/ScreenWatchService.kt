@@ -118,6 +118,10 @@ class ScreenWatchService : AccessibilityService() {
   private var engineFails = 0     // 엔진 문제가 이어진 횟수(늘수록 천천히 다시 해 봐요)
   private var warmed = ""         // 엔진 점검을 끝낸 모델
   private var engineCheck = ""    // 엔진 점검 결과(앱 화면·오류 보고에 보여 줘요)
+  // 피드 속 화면 일부(PART)의 첫 장면: 사진인지 영상인지 다음 화면을 보고 정해요(그동안 '살펴보는 중').
+  private var pendingScene = -1L
+  private var pendingAt = 0L
+  private var pendingPhoto = 0.0
 
   override fun onCreate() {
     super.onCreate()
@@ -440,6 +444,7 @@ class ScreenWatchService : AccessibilityService() {
       labelUntil = 0L
       labelText = ""
       lastInferAt = 0L
+      pendingScene = -1L
     }
     val found = Region.find(px, w, h, prevGrid, mask)
     prevGrid = found.grid
@@ -470,6 +475,14 @@ class ScreenWatchService : AccessibilityService() {
     }
     if (!due) {
       if (newScene) show(Badge.CHECK, "살펴보는 중")
+      else if (pendingScene == sceneId && !moved && now - pendingAt >= cfg.stillMs) {
+        // 다음 화면에서도 그대로예요: 움직이지 않는 사진이라 사진 머리 점수를 보여요.
+        pendingScene = -1L
+        val dir0 = Store.dir(this)
+        val spec0 = Detector.specOf(dir0)
+        val head0 = if (spec0 != null) Detector.head(dir0, spec0.dim) else null
+        if (head0 != null) showScene(pendingPhoto, false, head0, now)
+      }
       quiet++
       return pace()
     }
@@ -511,15 +524,30 @@ class ScreenWatchService : AccessibilityService() {
     val n = sceneLogits.size
     // 어떤 머리로 판단할까: 장면이 2개 이상(움직이는 영상)이면 영상 머리 + 영상 기준값,
     // 첫 장면은 화면을 가득 채운 쇼츠·릴스면 영상 머리, 화면 일부(피드 속 사진일 수 있어요)면 사진 머리.
+    // 영상 앱(틱톡·유튜브)이거나 화면을 가득 채웠으면 첫 장면부터 영상 머리예요.
+    // 다른 앱의 화면 일부는 사진일 수도 영상일 수도 있어요. 사진 머리는 영상 장면(특히 모자이크·자막을 넣은 편집 영상)에서
+    // 점수가 지나치게 높게 나올 수 있어서, 첫 장면에서는 점수를 보여 주지 않고 다음 화면을 봐요:
+    // 움직이면 영상(장면 2개 → 영상 머리), stillMs가 지나도 그대로면 사진(사진 머리 점수).
     val clip = n >= 2
-    val judge = if (clip || found.kind == Region.FULL) vh else head
-    val p = if (clip) pScene else if (judge === vh) pVideo else pPhoto
+    val videoApp = app != null && cfg.videoApps.contains(app)
+    val asVideo = clip || found.kind == Region.FULL || videoApp
+    val waitStill = !asVideo
+    val judge = if (asVideo) vh else head
+    val p = if (clip) pScene else if (asVideo) pVideo else min(pPhoto, pVideo)
     val shownAt = System.currentTimeMillis()
     if (n == 1 && sceneAt > 0) {
       val ms = shownAt - sceneAt
       sceneMs = if (sceneMs == 0L) ms else (sceneMs * 3 + ms) / 4
     }
-    showScene(p, clip, judge, now)
+    if (waitStill) {
+      pendingScene = sceneId
+      pendingAt = now
+      pendingPhoto = pPhoto
+      show(Badge.CHECK, "살펴보는 중")
+    } else {
+      pendingScene = -1L
+      showScene(p, clip, judge, now)
+    }
     var labels = emptyList<String>()
     var flags = emptyList<String>()
     // 화면 글자 읽기(플랫폼 'AI 정보' 표시, 생성기 워터마크, 돈 얘기)는 새 영상의 첫 장면에서, 너무 자주는 하지 않아요.

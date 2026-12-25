@@ -114,6 +114,8 @@ jobs:
         with:
           name: big-probe
           path: learn/work
+      - name: 한글 글꼴(학습 장면에 자막·제목을 얹을 때 써요)
+        run: sudo apt-get install -y -q --no-install-recommends fonts-noto-cjk > /dev/null || echo "글꼴을 못 깔았어요(기본 글꼴로 해요)"
       - name: 요약값 만들기 (몫 ${{ matrix.job }})
         run: |
           ls -la work work/probe work/plan

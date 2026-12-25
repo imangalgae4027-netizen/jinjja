@@ -30,6 +30,13 @@ export const APP_NAMES: Record<string, string> = {
   'com.sec.android.gallery3d': '갤러리',
 };
 
+// 영상만 나오는 앱: 화면 일부(위아래 제목 띠가 있는 편집 영상)여도 첫 장면부터 영상 판정으로 봐요.
+// 다른 앱의 화면 일부는 사진인지 영상인지 다음 화면을 보고 정해요(Rules.kt의 DEFAULT_VIDEO_APPS와 같아요).
+export const VIDEO_APPS = [
+  'com.zhiliaoapp.musically', 'com.ss.android.ugc.trill', 'com.zhiliaoapp.musically.go',
+  'com.google.android.youtube', 'com.google.android.apps.youtube.kids',
+];
+
 // 살펴보지 않고 쉬는 앱(설정·키보드처럼 사진·영상과 상관없는 화면). 홈 화면과 이 앱은 휴대폰에서 알아서 빼요.
 export const SKIP_APPS = ['com.android.settings', 'com.samsung.android.honeyboard', 'com.google.android.inputmethod.latin'];
 
@@ -53,6 +60,8 @@ export function writeConfig() {
     allApps: true,       // 모든 앱에서 살펴봐요
     exclude: SKIP_APPS,
     names: APP_NAMES,
+    videoApps: VIDEO_APPS, // 영상만 나오는 앱(첫 장면부터 영상 판정)
+    stillMs: 900,        // 다른 앱의 화면 일부: 0.9초 넘게 그대로면 사진으로 보고 사진 판정 점수를 보여요
     badge: badgeOn(),    // 화면 구석 표시
     intervalMs: 1200,    // 1.2초에 한 번 화면을 봐요(가벼운 일). 새 영상을 빨리 알아채려고요. 바뀐 게 없거나 절전·발열 때는 더 천천히
     sameScene: 10,       // 장면 지문이 10비트 이하로 다르면 멈춘 화면(다시 살펴보지 않아요)

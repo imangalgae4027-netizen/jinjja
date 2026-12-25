@@ -309,3 +309,12 @@ test('결과 합치기: 영상 장면, 사진 조각, AI 표시, 모델 없음',
   assert.equal(tileFracs(1000, 900).length, 0);
   assert.deepEqual(tileFracs(3000, 2000)[3], { x: 0.45, y: 0.45, w: 0.55, h: 0.55 });
 });
+
+test('영상 앱 목록: monitor.ts(VIDEO_APPS)와 Rules.kt(DEFAULT_VIDEO_APPS)가 같아요', () => {
+  const kt = readFileSync(join(__dirname, '../modules/jinjja-native/android/src/main/java/com/jinjja/nat/Rules.kt'), 'utf8');
+  const ts = readFileSync(join(__dirname, '../src/ai/monitor.ts'), 'utf8');
+  const tsList = [...(ts.match(/VIDEO_APPS = \[([\s\S]*?)\]/)![1].matchAll(/'([^']+)'/g))].map(m => m[1]).sort();
+  const ktList = [...(kt.match(/DEFAULT_VIDEO_APPS = setOf\(([\s\S]*?)\n    \)/)![1].matchAll(/"([^"]+)"/g))].map(m => m[1]).sort();
+  assert.ok(tsList.length >= 3);
+  assert.deepEqual(tsList, ktList);
+});

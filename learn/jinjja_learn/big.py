@@ -554,41 +554,44 @@ def publish(ctx: dict, a, log=print) -> dict:
         except Exception as e:
             log(f"[점검 자료] 만들지 못했어요: {type(e).__name__}: {str(e)[:200]}")
     backbone_changed = not same_view
+    # 관문을 못 넘어도 살펴볼 수 있게 후보 판정 머리는 작업 폴더에 남겨요(배포 파일은 아니에요).
+    Path(a.work).mkdir(parents=True, exist_ok=True)
+    (Path(a.work) / "head-candidate.json").write_text(json.dumps(hj, separators=(",", ":")))
     decision = {"publish": ok, "reason": reason, "version": version, "backbone_changed": backbone_changed, "chosen": chosen,
                 "photo_kept": photo_kept, "old": old_m, "new": new_m, "old_parts": old_parts, "new_parts": new_parts,
                 "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{version}",
                 "backbone_path": spec["path"] if backbone_changed else None, "upgrade": upgrade, "rebalance": rep.get("rebalance")}
+    head_bytes = json.dumps(hj, separators=(",", ":")).encode()
+    spec_out = {**spec, "from": spec.get("from") or (base_spec["id"] if spec["id"] != base_spec["id"] else None),
+                "base_file": base_spec.get("file")}
+    if backbone_changed:
+        backbone_url = pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
+    elif ctx.get("cur_manifest"):
+        backbone_url = ctx["cur_manifest"]["backbone"]["url"]
+    else:
+        backbone_url = pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
+    head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
+    import hashlib
+
+    v = new_parts.get("video", {})
+    notes = (f"영상 AUC {v.get('auc')}, 영상 잡아냄 {v.get('tpr_ai')}, 영상 오경보 {v.get('fpr_ai')}, 의심 이상 {v.get('tpr_sus')}"
+             f" · 사진 AUC {(new_parts.get('photo') or {}).get('auc')} · 방식 {chosen if not same_view else '지금 그대로'}")
+    man = pack.manifest(version, spec, backbone_url, head_url, hashlib.sha256(head_bytes).hexdigest(), len(head_bytes), notes=notes, check=chk)
+    (Path(a.work) / "manifest-candidate.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
     if ok:
-        head_bytes = json.dumps(hj, separators=(",", ":")).encode()
         (out / "head.json").write_bytes(head_bytes)
         # 다음 학습이 같은 보는 방식으로 비교할 수 있게 묶음 값(blocks.npz)도 모델과 함께 올려요.
         layers.save_blocks(ctx["blocks"], out / "blocks.npz")
-        spec_out = {**spec, "from": spec.get("from") or (base_spec["id"] if spec["id"] != base_spec["id"] else None),
-                    "base_file": base_spec.get("file")}
         rep_out = {"backbone": spec_out, "metrics": new_parts.get("photo"), "thr": hj["thr"], "parts": new_parts, "version": version,
                    "video_head": {"metrics": res_v["metrics"], "thr": res_v["thr"], "T": res_v["T"], "lam": res_v["lam"], "groups": res_v["groups"]},
                    "big": {"chosen": chosen, "candidates": rep["candidates"], "families_new": rep["new"]["video"].get("families"),
                            "families_old": (old.get("video") or {}).get("families"), "holdout_new": new_parts.get("holdout"),
                            "holdout_old": (old.get("video") or {}).get("holdout"), "rebalance": rep.get("rebalance")}}
         (out / "report.json").write_text(json.dumps(rep_out, ensure_ascii=False, indent=2, default=float))
-        if backbone_changed:
-            backbone_url = pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
-        elif ctx.get("cur_manifest"):
-            backbone_url = ctx["cur_manifest"]["backbone"]["url"]
-        else:
-            backbone_url = pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
-        head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
-        import hashlib
-
-        v = new_parts.get("video", {})
-        notes = (f"영상 AUC {v.get('auc')}, 영상 잡아냄 {v.get('tpr_ai')}, 영상 오경보 {v.get('fpr_ai')}, 의심 이상 {v.get('tpr_sus')}"
-                 f" · 사진 AUC {(new_parts.get('photo') or {}).get('auc')} · 방식 {chosen if not same_view else '지금 그대로'}")
-        man = pack.manifest(version, spec, backbone_url, head_url, hashlib.sha256(head_bytes).hexdigest(), len(head_bytes), notes=notes, check=chk)
         (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
         bj = {k: v for k, v in spec_out.items()}
         bj["path"] = spec["file"]
         work = Path(a.work)
-        work.mkdir(parents=True, exist_ok=True)
         (work / "backbone-chosen.json").write_text(json.dumps(bj, ensure_ascii=False, indent=2))
         # 매주 학습(익명 기여 자료)이 같은 방식으로 다시 배울 수 있게 고른 방식의 요약값을 남겨요(16비트).
         np.savez(work / "embeds-chosen.npz", X=ctx["F"].astype(np.float16), y=ctx["y"].astype(np.int8), split=np.asarray(ctx["split"]),

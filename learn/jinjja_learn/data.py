@@ -82,6 +82,102 @@ def phone_like(rgb: np.ndarray, rng: np.random.Generator, p: float = 0.5) -> np.
     return np.asarray(Image.open(io.BytesIO(buf.getvalue())).convert("RGB"))
 
 
+_FONTS: dict[int, object] = {}
+FONT_PATHS = ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc",
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+              "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+
+
+def _font(size: int):
+    """한글 글꼴(없으면 기본 글꼴). 크기마다 한 번만 열어요."""
+    from PIL import ImageFont
+
+    size = max(8, int(size))
+    if size not in _FONTS:
+        f = None
+        for path in FONT_PATHS:
+            try:
+                f = ImageFont.truetype(path, size)
+                break
+            except Exception:
+                continue
+        _FONTS[size] = f or ImageFont.load_default()
+    return _FONTS[size]
+
+
+def _hangul_words(rng: np.random.Generator, n: int) -> str:
+    return " ".join("".join(chr(0xAC00 + int(rng.integers(0, 11172))) for _ in range(int(rng.integers(2, 5)))) for _ in range(n))
+
+
+def edit_like(im, rng: np.random.Generator):
+    """뉴스·쇼츠 편집처럼: 모자이크·흐림 상자, 위아래 흐린 띠, 한글 자막, 작은 글자 상자, 방송사 로고 글자, 위아래 제목 띠(검은 여백).
+
+    AI 영상과 진짜 영상 모두에 똑같이 넣어요. 그래서 편집 자체는 AI 판단에 쓰지 않게 배워요.
+    (모자이크·흐림은 생성 AI의 뭉개진 결과와 비슷해 보여서, 편집한 진짜 영상을 AI로 오해하는 일이 있었어요.)
+    """
+    from PIL import Image, ImageDraw, ImageFilter
+
+    im = im.convert("RGB")
+    w, h = im.size
+    if rng.random() < 0.6:  # 모자이크·흐림 상자(얼굴·번호판·간판 가리기)
+        for _ in range(int(rng.integers(1, 4))):
+            bw, bh = int(w * rng.uniform(0.06, 0.3)), int(h * rng.uniform(0.05, 0.25))
+            x0, y0 = int(rng.integers(0, max(1, w - bw))), int(rng.integers(0, max(1, h - bh)))
+            box = im.crop((x0, y0, x0 + bw, y0 + bh))
+            if rng.random() < 0.5:
+                k = max(4, int(min(bw, bh) / rng.uniform(3, 9)))
+                box = box.resize((max(1, bw // k), max(1, bh // k)), Image.BILINEAR).resize((bw, bh), Image.NEAREST)
+            else:
+                box = box.filter(ImageFilter.GaussianBlur(float(rng.uniform(4, 14))))
+            im.paste(box, (x0, y0))
+    if rng.random() < 0.25:  # 위나 아래 넓은 흐린 띠(배경 가리기)
+        bh = int(h * rng.uniform(0.12, 0.35))
+        y0 = 0 if rng.random() < 0.5 else h - bh
+        im.paste(im.crop((0, y0, w, y0 + bh)).filter(ImageFilter.GaussianBlur(float(rng.uniform(6, 18)))), (0, y0))
+    d = ImageDraw.Draw(im)
+    if rng.random() < 0.5:  # 한글 자막(흰 글자 + 검은 테두리, 가끔 노란 글자)
+        f = _font(h * rng.uniform(0.045, 0.075))
+        text = _hangul_words(rng, int(rng.integers(2, 6)))
+        tw = d.textlength(text, font=f) if hasattr(d, "textlength") else len(text) * f.size
+        x = max(2, int((w - tw) / 2 + w * rng.uniform(-0.05, 0.05)))
+        y = int(h * rng.uniform(0.7, 0.88))
+        fill = (255, 230, 60) if rng.random() < 0.2 else (255, 255, 255)
+        d.text((x, y), text, font=f, fill=fill, stroke_width=int(rng.integers(2, 5)), stroke_fill=(0, 0, 0))
+    if rng.random() < 0.25:  # 작은 글자 상자(흰 바탕 검은 글자)
+        f = _font(h * rng.uniform(0.03, 0.045))
+        text = _hangul_words(rng, int(rng.integers(1, 4)))
+        x, y = int(w * rng.uniform(0.03, 0.3)), int(h * rng.uniform(0.55, 0.8))
+        tw = d.textlength(text, font=f) if hasattr(d, "textlength") else len(text) * f.size
+        d.rectangle((x - 4, y - 3, x + tw + 4, y + f.size + 6), fill=(255, 255, 255))
+        d.text((x, y), text, font=f, fill=(0, 0, 0))
+    if rng.random() < 0.4:  # 방송사·채널 로고 글자(오른쪽·왼쪽 위)
+        f = _font(h * rng.uniform(0.03, 0.05))
+        logo = "".join(chr(int(c)) for c in rng.integers(97, 123, int(rng.integers(3, 6))))
+        if rng.random() < 0.4:
+            logo += " news"
+        x = int(w * (rng.uniform(0.75, 0.88) if rng.random() < 0.6 else rng.uniform(0.03, 0.1)))
+        d.text((x, int(h * rng.uniform(0.03, 0.08))), logo, font=f, fill=(255, 255, 255), stroke_width=1, stroke_fill=(90, 90, 90))
+    if rng.random() < 0.12:  # 위아래 제목 띠(쇼츠 편집: 가로 영상을 세로 화면 가운데에)
+        H2 = int(w * 16 / 9)
+        if H2 > h:
+            bg = tuple(int(v) for v in (rng.integers(0, 40, 3) if rng.random() < 0.5 else rng.integers(0, 120, 3)))
+            canvas = Image.new("RGB", (w, H2), bg)
+            top = int((H2 - h) * rng.uniform(0.35, 0.6))
+            canvas.paste(im, (0, top))
+            dc = ImageDraw.Draw(canvas)
+            f = _font(w * rng.uniform(0.05, 0.075))
+            for li in range(2):
+                text = _hangul_words(rng, int(rng.integers(2, 4)))
+                dc.text((int(w * 0.06), int(top * (0.35 + 0.28 * li))), text, font=f,
+                        fill=(255, 255, 255) if li == 0 else (255, 210, 40), stroke_width=1, stroke_fill=(0, 0, 0))
+            im = canvas
+    return im
+
+
+EDIT_P = 0.4  # 화면 흉내에서 편집(모자이크·흐림·자막·로고)을 넣을 확률
+PHOTO_EDIT_P = 0.25  # 학습용 사진에 편집을 넣을 확률
+
+
 def screen_like(rgb: np.ndarray, rng: np.random.Generator, train: bool) -> np.ndarray:
     """휴대폰으로 영상을 볼 때 '항상 살펴보기'가 보는 모습처럼 만들어요.
 
@@ -100,6 +196,8 @@ def screen_like(rgb: np.ndarray, rng: np.random.Generator, train: bool) -> np.nd
     if W > target:
         s = target / W
         im = im.resize((target, max(1, round(H * s))), Image.BILINEAR)
+    if rng.random() < EDIT_P:  # 뉴스·쇼츠 편집(AI·진짜 양쪽에 똑같이)
+        im = edit_like(im, rng)
     w, h = im.size
     if rng.random() < 0.5:  # 밝기·대비·색(화면 밝기, 블루라이트 필터, HDR 톤)
         im = ImageEnhance.Brightness(im).enhance(float(rng.uniform(0.88, 1.12)))

@@ -379,6 +379,7 @@ def main(argv=None):
     s.add_argument("--pca", type=int, default=1280); s.add_argument("--sel-lams", type=float, nargs="+", default=[1e-4, 1e-3])
     s.add_argument("--min-gain-tpr", type=float, default=0.02); s.add_argument("--min-gain-auc", type=float, default=0.005)
     s.add_argument("--frontier-weight", type=float, default=1.5); s.add_argument("--hard-weight", type=float, default=1.5)
+    s.add_argument("--min-photo", type=int, default=200, help="학습용 사진이 이보다 적으면 사진 머리는 지금 것을 써요")
     s.add_argument("--no-publish", action="store_true"); s.add_argument("--summary"); s.set_defaults(f=cmd_big)
     s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.add_argument("--backbone-onnx"); s.set_defaults(f=cmd_publish)
     a = p.parse_args(argv)

@@ -215,7 +215,8 @@ class BigEndToEnd(unittest.TestCase):
                 embeds=str(tmp / "merged.npz"), probe_spec=str(tmp / "probe" / "probe.json"), probe_onnx=str(tmp / "probe" / "probe.onnx"),
                 base_onnx=info["path"], sources=str(tmp / "cfg.json"), current=str(tmp / "cur"), out=str(tmp / "dist"), work=str(tmp / "work"),
                 repo="o/r", version="2026.12.25.0000", candidates="final+cls3,final+pca", pca=32, sel_lams=[1e-3],
-                min_gain_tpr=-1.0, min_gain_auc=-1.0, frontier_weight=1.5, hard_weight=1.5, no_publish=False, summary=str(tmp / "sum.md"))
+                min_gain_tpr=-1.0, min_gain_auc=-1.0, frontier_weight=1.5, hard_weight=1.5, no_publish=False, summary=str(tmp / "sum.md"),
+                min_photo=50)
             ctx = big.run(a, log=lambda *x: None)
             self.assertIn(ctx["chosen"], ("final+cls3", "final+pca"))  # 'final' 후보가 없으면 가장 좋은 후보
             dec = big.publish(ctx, a, log=lambda *x: None)
@@ -243,6 +244,23 @@ class BigEndToEnd(unittest.TestCase):
             self.assertEqual(man3["backbone"]["id"], info["id"])
             self.assertEqual(man3["backbone"]["url"], "https://example.invalid/backbone-x/tiny.onnx")
             self.assertEqual(json.loads((tmp / "dist2" / "head.json").read_text())["dim"], 768)
+            # 사진 몫이 실패한 실행: 지금 사진 머리를 새 방식 자리로 옮겨 써요
+            from jinjja_learn import pack
+            zf = np.load(tmp / "merged.npz")
+            vm = np.asarray([str(g).startswith(("v:", "holdout:v:")) for g in zf["group"]])
+            np.savez(tmp / "merged_v.npz", **{k: (zf[k][vm] if zf[k].ndim and len(zf[k]) == len(vm) else zf[k]) for k in zf.files})
+            w_old = np.random.default_rng(5).normal(0, 0.5, 768).astype("<f4")
+            (tmp / "cur" / "head.json").write_text(json.dumps({"format": 1, "version": "old", "backbone": info["id"], "dim": 768,
+                                                               "w": pack.b64(w_old), "b": 0.1, "T": 1.0, "thr": {"sus": 0.6, "ai": 0.85, "low": 0.4}, "metrics": {}}))
+            a.embeds, a.candidates, a.out, a.work = str(tmp / "merged_v.npz"), "final+cls3", str(tmp / "dist3"), str(tmp / "work3")
+            ctx3 = big.run(a, log=lambda *x: None)
+            dec3 = big.publish(ctx3, a, log=lambda *x: None)
+            self.assertTrue(dec3["photo_kept"])
+            hj3 = json.loads((tmp / "dist3" / "head.json").read_text())
+            w3 = np.frombuffer(__import__("base64").b64decode(hj3["w"]), "<f4")
+            np.testing.assert_allclose(w3[:768], w_old * np.sqrt(2), rtol=1e-5)
+            self.assertEqual(float(np.abs(w3[768:]).max()), 0.0)
+            self.assertEqual((hj3["b"], hj3["thr"]["ai"]), (0.1, 0.85))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

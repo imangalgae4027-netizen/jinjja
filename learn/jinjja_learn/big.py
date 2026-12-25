@@ -187,6 +187,10 @@ def _eval_head(head: dict, F, y, groups, keys, split, frontier) -> dict:
     return out
 
 
+def a_min_photo(a) -> int:
+    return int(getattr(a, "min_photo", 200) or 200)
+
+
 def run(a, log=print) -> dict:
     t0 = time.time()
     probe = json.loads(Path(a.probe_spec).read_text())
@@ -269,8 +273,19 @@ def run(a, log=print) -> dict:
 
     # 고른 방식으로 사진 머리·영상 머리를 배워요(λ 후보 모두).
     F = layers.features(Xraw, probe_parts, blocks)
-    res_p, res_v, ip, ivv = train.train_dual(F, y, split, groups, keys, w_all)
-    new_parts = train.breakdown_dual(F, y, split, groups, keys, res_p, res_v)
+    n_photo_tr = int(((~vid) & (split == "train")).sum())
+    if n_photo_tr >= a_min_photo(a):
+        res_p, res_v, ip, ivv = train.train_dual(F, y, split, groups, keys, w_all)
+        new_parts = train.breakdown_dual(F, y, split, groups, keys, res_p, res_v)
+    else:
+        # 사진 자료를 못 받았으면(사진 몫 실패 등) 사진 머리는 지금 것을 그대로(새 방식이면 옮겨서) 써요.
+        log(f"[사진] 학습용 사진이 {n_photo_tr}장뿐이라 사진 머리는 지금 것을 써요.")
+        res_v = train.train_head(F[iv], yv, sv, gv, wv, keys=kv)
+        res_p, ip = None, iv
+        bv = train.breakdown(F, y, split, groups, keys, res_v["w"], res_v["b"], res_v["T"], res_v["thr"])
+        new_parts = {k: bv[k] for k in ("video_frame", "video", "holdout") if k in bv}
+        if old.get("photo"):
+            new_parts["photo"] = old["photo"]
     new_video = _eval_head(res_v, F[iv], y[iv], gv, kv, split[iv], frontier) if res_v is not None else {}
     log(f"[새 모델] 사진 {new_parts.get('photo', {}).get('auc')} · 영상(장면 모아서) {new_parts.get('video')}")
 
@@ -329,9 +344,20 @@ def publish(ctx: dict, a, log=print) -> dict:
     res_p, res_v, F, y, ip = ctx["res_p"], ctx["res_v"], ctx["F"], ctx["y"], ctx["ip"]
     if res_v is None:
         sys.exit("영상 자료가 모자라서 영상 머리를 배우지 못했어요.")
+    photo_from_old = res_p is None
+    if photo_from_old:
+        # 사진 자료가 없던 실행: 지금 사진 머리를 새 방식 자리로 옮겨 써요(백본이 그대로면 그대로). 기준 예시는 영상 장면에서 골라요.
+        if not (a.current and (Path(a.current) / "head.json").exists()):
+            sys.exit("사진 자료도 없고 지금 사진 머리도 없어서 배포 파일을 만들 수 없어요.")
+        ph = pack.read_head(Path(a.current) / "head.json")
+        k = len(ctx["blocks"]) if chosen != "final" else 1
+        w = np.zeros(F.shape[1])
+        w[:layers.WIDTH] = ph["w"] * math.sqrt(k)
+        res_p = {"w": w.astype(np.float32), "b": ph["b"], "T": ph["T"], "thr": ph["thr"], "anchors": res_v["anchors"],
+                 "metrics": old.get("photo") or ph.get("metrics") or {}}
 
     # 방식이 그대로(final)면 백본도 그대로예요. 지금 사진 머리가 같은 사진 시험에서 더 좋으면 그대로 두고 영상 머리만 바꿔요.
-    photo_kept = False
+    photo_kept = photo_from_old
     if chosen == "final":
         spec = dict(base_spec)
         hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
@@ -345,7 +371,7 @@ def publish(ctx: dict, a, log=print) -> dict:
         spec = deploy_backbone(a.base_onnx, base_spec, ctx["blocks"], chosen, a.work, a.probe_onnx, probe["parts"], log)
         hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
         oh = ctx["old_head_json"]
-        if oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"]:
+        if not photo_from_old and oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"]:
             # 새 방식의 첫 묶음은 지금 백본 출력(길이 1)이고, 앱이 전체를 길이 1로 맞추면 묶음마다 1/√k배가 돼요.
             # 그래서 지금 사진 머리의 무게를 √k배 해서 첫 묶음 자리에 넣고 나머지를 0으로 두면, 사진 판단이 지금과 똑같아요.
             k = len(ctx["blocks"])

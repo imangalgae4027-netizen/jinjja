@@ -81,8 +81,13 @@ def main() -> None:
                 res = " ".join(f"{k}={m[k]}" for k in ("w", "h", "width", "height", "fps", "dur", "duration", "seconds", "res") if k in m)
         except Exception as e:
             gen = f"(읽기 실패 {type(e).__name__})"
-        cells = " ; ".join(f"{k}={v}" for k, v in info.items() if k not in ("group", "folder", "name"))
-        print(f"{g} | {cells[:220]} | 조각 {len(shards[g])} | gen={gen} | domain={dom} | {res} | keys={keys}")
+        def pick(*names):
+            for k, v in info.items():
+                if any(n in k for n in names):
+                    return v
+            return "?"
+        lab = pick("real / ai"); rows_n = pick("rows"); v8 = pick("used to train"); lic = pick("licence class")
+        print(f"ROW {g} | {lab} | rows={rows_n} | v8={v8} | lic={lic[:60]} | 조각 {len(shards[g])} | gen={gen} | domain={dom} | {res} | keys={keys}")
 
 
 if __name__ == "__main__":

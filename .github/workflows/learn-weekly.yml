@@ -50,6 +50,10 @@ jobs:
       - name: 다시 학습하고 관문 통과하면 배포
         run: |
           [ -f work/embeds.npz ] || exit 0
+          # 새 기여 자료가 없으면 같은 자료로 다시 배울 이유가 없어요(우연히 조금 다른 머리가 배포되지 않게).
+          NEW0=0; [ -f work/contrib.state.json ] && NEW0=$(python -c "import json;print(json.load(open('work/contrib.state.json')).get('new_since_publish',0))")
+          if [ "$NEW0" = 0 ] && [ ! -f work/contrib.npz ]; then echo "새 기여 자료가 없어서 이번 주는 다시 학습하지 않아요."; exit 0; fi
+          python -c "import json,sys;z=__import__('numpy').load('work/embeds.npz');b=json.load(open('work/backbone.json'));sys.exit(0 if str(z['backbone'])==b['id'] else 1)" || { echo "보관한 요약값과 백본이 달라요. 다음 큰 학습 때 맞춰져요."; exit 0; }
           C=""; [ -f work/contrib.npz ] && C="--contrib work/contrib.npz"
           python -m jinjja_learn.cli train --embeds work/embeds.npz --backbone work/backbone.json $C --out work/heads/current
           python -m jinjja_learn.cli select --heads work/heads --out work/selected.json

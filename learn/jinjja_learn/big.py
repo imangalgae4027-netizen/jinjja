@@ -1,0 +1,434 @@
+"""크게 몰아서 학습하기: 여러 컴퓨터로 나눠 요약값을 만들고, 한곳에 모아 여러 '보는 방식'을 시험한 뒤 가장 좋은 것으로 학습해요.
+
+1) plan  : 학습 자료 목록(datasets-big.json)을 컴퓨터 N대 몫으로 나눠요(사진은 0번, 영상은 1~N-1번).
+2) embed : 컴퓨터마다 시험용 여러 층 백본(layers.build_probe)으로 날값을 만들어요(cli embed --raw).
+3) merge : 날값을 한 파일로 모아요.
+4) run   : 보는 방식(부분 조합) 후보마다 영상 머리를 배워 '확인' 자료 점수로 고르고,
+           고른 방식으로 사진·영상 머리를 배운 뒤, 같은 시험 자료로 지금 배포된 모델과 비교해서 좋아질 때만 배포 파일을 만들어요.
+           방식이 바뀌면 폰용 백본(layers.build_deploy)도 만들고, 학습 쪽 값과 똑같이 나오는지 확인해요.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from . import backbones, check, data, layers, pack, train
+
+# 보고서에 따로 보여 줄 '가장 진짜 같은 최신 생성기' 묶음(폴더 이름으로 찾아요)
+FAMILIES = {
+    "Veo": r"veo", "Sora": r"sora", "Kling": r"kling-(v?[2-9]|video-4|3|4)|kling-2|kling-v3|kling-4", "Seedance": r"seedance",
+    "Wan(2.5 이상)": r"wan-(2-[5-9]|3)", "Hailuo": r"hailuo", "Vidu": r"vidu-q", "Gemini": r"gemini", "말하는 사람(Ovi)": r"ovi-javis",
+}
+HARD_REAL = r"hardneg|hardreal|physiq|blender|screenrec|dashcam|game"
+
+
+# ---------------- 1) 나누기 ----------------
+
+def plan(sources_path: str, jobs: int, out_dir: str, dry: bool = False, per_class: int | None = None, piece_clips: int = 600,
+         log=print) -> int:
+    """자료 목록을 jobs개로 나눠 out_dir/job-<i>.json 으로 써요. 돌려주는 값: 실제로 만든 파일 수."""
+    src = data.load_sources(sources_path)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    photo = [dict(s) for s in src if s.get("type") != "video_parquet"]
+    for s in photo:
+        if s.get("type") == "hf":
+            s["per_class"] = 100 if dry else int(per_class or s.get("per_class", 3000))
+    videos = [s for s in src if s.get("type") == "video_parquet"]
+    nvj = max(1, jobs - (1 if photo else 0))
+    pieces = []  # (부하, 원본 번호, 폴더, 개수, 조각 나누기, holdout 여부)
+    for si, s in enumerate(videos):
+        files = data._video_files(s)
+        for kind in ("groups", "holdout"):
+            for g, cap in dict(s.get(kind, {})).items():
+                cap = min(int(cap), 4) if dry else int(cap)
+                nsh = len(files.get(g, []))
+                if nsh == 0:
+                    log(f"[나누기] 폴더가 없어서 빼요: {g}")
+                    continue
+                k = max(1, min(nsh, math.ceil(cap / piece_clips), nvj))
+                each = math.ceil(cap / k)
+                for j in range(k):
+                    pieces.append((each * int(s.get("frames", 2)), si, g, each, (j, k), kind == "holdout"))
+    pieces.sort(key=lambda p: -p[0])
+    load = [0] * nvj
+    per_job: list[dict[int, dict]] = [dict() for _ in range(nvj)]
+    for w, si, g, each, part, hold in pieces:
+        j = int(np.argmin(load))
+        load[j] += w
+        s = per_job[j].setdefault(si, {k: v for k, v in videos[si].items() if k not in ("groups", "holdout", "part")} | {"groups": {}, "holdout": {}, "part": {}})
+        # 같은 폴더의 다른 조각이 같은 컴퓨터에 오면(드물어요) 개수를 더하고 조각 나누기는 없애요(폴더 전체에서 골라요).
+        key = "holdout" if hold else "groups"
+        if g in s[key]:
+            s[key][g] += each
+            s["part"].pop(g, None)
+        else:
+            s[key][g] = each
+            if part[1] > 1:
+                s["part"][g] = list(part)
+    n = 0
+    if photo:
+        (out / "job-0.json").write_text(json.dumps(photo, ensure_ascii=False, indent=1))
+        n += 1
+    for j in range(nvj):
+        items = [v for _, v in sorted(per_job[j].items())]
+        if not items:
+            continue
+        (out / f"job-{n}.json").write_text(json.dumps(items, ensure_ascii=False, indent=1))
+        n += 1
+    log(f"[나누기] 컴퓨터 {n}대: 사진 {1 if photo else 0}대, 영상 {n - (1 if photo else 0)}대, 영상 장면 몫(장) {sorted(load)[:3]}…{sorted(load)[-3:]}")
+    return n
+
+
+# ---------------- 3) 모으기 ----------------
+
+def merge(paths: list[str], out: str, log=print) -> dict:
+    Xs, ys, sps, gs, ks = [], [], [], [], []
+    bid = None
+    for p in sorted(paths):
+        z = np.load(p, allow_pickle=False)
+        b = str(z["backbone"])
+        if bid is None:
+            bid = b
+        elif b != bid:
+            raise ValueError(f"백본이 다른 요약값이 섞였어요: {bid} / {b} ({p})")
+        Xs.append(z["X"].astype(np.float16))
+        ys.append(z["y"]); sps.append(z["split"]); gs.append(z["group"]); ks.append(z["key"])
+        log(f"[모으기] {Path(p).name}: {len(z['y'])}장")
+    X = np.concatenate(Xs)
+    np.savez(out, X=X, y=np.concatenate(ys), split=np.concatenate(sps), group=np.concatenate(gs), key=np.concatenate(ks),
+             backbone=bid, raw=True)
+    log(f"[모으기] 모두 {len(X)}장, 길이 {X.shape[1]} → {out}")
+    return {"n": int(len(X)), "dim": int(X.shape[1]), "backbone": bid}
+
+
+# ---------------- 4) 학습 ----------------
+
+def _cand(name: str, probe_parts: list[str], pca: int) -> list[dict]:
+    """후보 이름 → 묶음 설명. 'final', 'final+cls5', 'final+pca'(중간 층 모두를 pca개로 줄이기)"""
+    ps = name.split("+")
+    if ps[0] != "final":
+        raise ValueError("후보는 final로 시작해요(지금 모델과 같은 부분).")
+    blocks = [{"parts": ["final"], "pca": 0}]
+    rest = ps[1:]
+    if rest == ["pca"]:
+        blocks.append({"parts": [p for p in probe_parts if p != "final"], "pca": pca})
+    else:
+        for p in rest:
+            blocks.append({"parts": [p], "pca": 0})
+    return blocks
+
+
+def _weights(groups: list[str], frontier_w: float, hard_w: float, frontier: set[str]) -> np.ndarray:
+    w = np.ones(len(groups))
+    for i, g in enumerate(groups):
+        name = g.split(":", 1)[1] if g.startswith("v:") else g
+        if name in frontier:
+            w[i] = frontier_w
+        elif re.search(HARD_REAL, name):
+            w[i] = hard_w
+    return w
+
+
+def _val_scores(res: dict, F, y, split, keys) -> dict:
+    va = split == "val"
+    p = train.sigmoid((np.asarray(F[va], np.float64) @ np.asarray(res["w"], np.float64) + res["b"]) / res["T"])
+    yc, pc = train._clip_scores(p, y[va], [keys[i] for i in np.flatnonzero(va)])
+    thr = train.video_thr(res["thr"])
+    real = pc[yc == 0]
+    # 같은 오경보율(2%)에서 AI 영상을 얼마나 잡는지(확인 자료 안에서 기준을 다시 잡아요)
+    t2 = float(np.quantile(real, 0.98)) if len(real) else 1.0
+    return {"auc": round(train.auc(y[va], p), 4), "clip_auc": round(train.auc(yc, pc), 4),
+            "clip_tpr_at2": round(float((pc[yc == 1] > t2).mean()), 4) if (yc == 1).any() else float("nan"),
+            "clip_tpr_ai": round(float((pc[yc == 1] >= thr["ai"]).mean()), 4) if (yc == 1).any() else float("nan")}
+
+
+def families(y, p, groups, keys, thr_clip: dict, frontier: set[str]) -> dict:
+    """시험 자료를 생성기 묶음별로: 영상(장면 모아서) 기준 알림·의심 이상 비율. 진짜는 오경보."""
+    groups = np.asarray(groups)
+    keys = np.asarray(keys)
+    out = {}
+    names = np.asarray([g.split(":")[-1] for g in groups])
+
+    def clip_rates(m):
+        if m.sum() == 0:
+            return None
+        yc, pc = train._clip_scores(p[m], y[m], list(keys[m]))
+        return {"clips": int(len(yc)), "over_ai": round(float((pc >= thr_clip["ai"]).mean()), 4),
+                "over_sus": round(float((pc >= thr_clip["sus"]).mean()), 4)}
+
+    fr = np.asarray([n in frontier for n in names]) & (y == 1)
+    out["frontier"] = clip_rates(fr)
+    for fam, pat in FAMILIES.items():
+        m = np.asarray([bool(re.search(pat, n)) for n in names]) & (y == 1) & ~np.asarray([g.startswith("holdout:") for g in groups])
+        r = clip_rates(m)
+        if r:
+            out[fam] = r
+    hr = np.asarray([bool(re.search(HARD_REAL, n)) for n in names]) & (y == 0)
+    out["hard_real"] = clip_rates(hr)
+    allr = (y == 0) & ~np.asarray([g.startswith("holdout:") for g in groups])
+    out["all_real"] = clip_rates(allr)
+    return out
+
+
+def _eval_head(head: dict, F, y, groups, keys, split, frontier) -> dict:
+    """머리 하나를 시험 자료로: 영상 장면, 영상(장면 모아서), holdout, 생성기 묶음별"""
+    te = split == "test"
+    out = train.breakdown(F, y, split, groups, keys, head["w"], head["b"], head["T"], head["thr"])
+    p = train.sigmoid((np.asarray(F[te], np.float64) @ np.asarray(head["w"], np.float64) + head["b"]) / head["T"])
+    out["families"] = families(y[te], p, [groups[i] for i in np.flatnonzero(te)], [keys[i] for i in np.flatnonzero(te)],
+                               train.video_thr(head["thr"]), frontier)
+    return out
+
+
+def run(a, log=print) -> dict:
+    t0 = time.time()
+    probe = json.loads(Path(a.probe_spec).read_text())
+    probe_parts = probe["parts"]
+    z = np.load(a.embeds, allow_pickle=False)
+    if str(z["backbone"]) != probe["id"]:
+        sys.exit(f"요약값({z['backbone']})과 시험용 백본({probe['id']})이 달라요.")
+    Xraw = z["X"]
+    y = z["y"].astype(np.float64)
+    split = z["split"].astype(str)
+    groups = [str(g) for g in z["group"]]
+    keys = [str(k) for k in z["key"]]
+    vid = np.asarray([train.is_video_group(g) for g in groups])
+    log(f"[자료] {len(y)}장(영상 장면 {int(vid.sum())}, 사진 {int((~vid).sum())}), 길이 {Xraw.shape[1]}, 부분 {probe_parts}")
+    cfg = json.loads(Path(a.sources).read_text()) if a.sources else []
+    frontier = set()
+    for s in cfg:
+        if s.get("role") == "frontier":
+            frontier |= set(s.get("groups", {}))
+    w_all = _weights(groups, a.frontier_weight, a.hard_weight, frontier)
+    tr = split == "train"
+
+    # 지금 모델(배포된 것)을 같은 시험 자료로 재요. 지금 모델은 'final' 부분(=지금 백본 출력)만 써요.
+    F0 = layers.l2(np.asarray(Xraw[:, layers.part_slice(probe_parts, "final")], np.float32))
+    cur = Path(a.current) if a.current else None
+    old = {}
+    old_head_json = None
+    if cur and (cur / "head.json").exists():
+        old_head_json = json.loads((cur / "head.json").read_text())
+        ph = pack.read_head(cur / "head.json")
+        ip = np.flatnonzero(~vid)
+        te_p = (split[ip] == "test")
+        if te_p.sum() >= 20:
+            old["photo"] = train.evaluate_head(ph, F0[ip][te_p], y[ip][te_p])
+        vh = ph
+        if old_head_json.get("video"):
+            v = old_head_json["video"]
+            import base64
+            vh = {"w": np.frombuffer(base64.b64decode(v["w"]), "<f4").astype(np.float64), "b": float(v["b"]), "T": float(v["T"]), "thr": v["thr"]}
+        iv = np.flatnonzero(vid)
+        old["video"] = _eval_head(vh, F0[iv], y[iv], [groups[i] for i in iv], [keys[i] for i in iv], split[iv], frontier)
+        log(f"[지금 모델] 사진 AUC {old.get('photo', {}).get('auc')} · 영상(장면 모아서) {old['video'].get('video')}")
+
+    # 보는 방식 후보마다 영상 머리를 배워 '확인' 자료로 비교해요.
+    iv = np.flatnonzero(vid)
+    yv, sv, gv, kv, wv = y[iv], split[iv], [groups[i] for i in iv], [keys[i] for i in iv], w_all[iv]
+    cands = [c.strip() for c in a.candidates.split(",") if c.strip()]
+    tried = {}
+    blocks_by = {}
+    for c in cands:
+        t1 = time.time()
+        try:
+            spec_blocks = _cand(c, probe_parts, a.pca)
+        except ValueError as e:
+            log(f"[후보 {c}] 건너뛰어요: {e}")
+            continue
+        blocks = [layers.fit_block(Xraw, probe_parts, b["parts"], tr, pca=b["pca"]) for b in spec_blocks]
+        Fv = layers.features(Xraw, probe_parts, blocks, rows=iv)
+        res = train.train_head(Fv, yv, sv, gv, wv, lams=tuple(a.sel_lams), keys=kv)
+        sc = _val_scores(res, Fv, yv, sv, kv)
+        tried[c] = {"val": sc, "dim": int(Fv.shape[1]), "lam": res["lam"], "secs": round(time.time() - t1, 1)}
+        blocks_by[c] = blocks
+        log(f"[후보 {c}] 길이 {Fv.shape[1]} · 확인: 장면 AUC {sc['auc']}, 영상 AUC {sc['clip_auc']}, 오경보 2%에서 잡아냄 {sc['clip_tpr_at2']} ({tried[c]['secs']}초)")
+        del Fv
+    if not tried:
+        sys.exit("시험할 후보가 없어요.")
+    base = tried.get("final")
+    best = max(tried, key=lambda c: (tried[c]["val"]["clip_tpr_at2"], tried[c]["val"]["auc"]))
+    chosen = "final"
+    if base is None:
+        chosen = best
+    elif best != "final":
+        gain_tpr = tried[best]["val"]["clip_tpr_at2"] - base["val"]["clip_tpr_at2"]
+        gain_auc = tried[best]["val"]["auc"] - base["val"]["auc"]
+        if gain_tpr >= a.min_gain_tpr or gain_auc >= a.min_gain_auc:
+            chosen = best
+        log(f"[고르기] 가장 좋은 후보 {best}: 확인 자료에서 잡아냄 {gain_tpr:+.4f}, AUC {gain_auc:+.4f} → {'바꿔요' if chosen == best else '지금 방식(final) 그대로'}")
+    log(f"[고르기] 쓸 방식: {chosen}")
+    blocks = blocks_by[chosen]
+
+    # 고른 방식으로 사진 머리·영상 머리를 배워요(λ 후보 모두).
+    F = layers.features(Xraw, probe_parts, blocks)
+    res_p, res_v, ip, ivv = train.train_dual(F, y, split, groups, keys, w_all)
+    new_parts = train.breakdown_dual(F, y, split, groups, keys, res_p, res_v)
+    new_video = _eval_head(res_v, F[iv], y[iv], gv, kv, split[iv], frontier) if res_v is not None else {}
+    log(f"[새 모델] 사진 {new_parts.get('photo', {}).get('auc')} · 영상(장면 모아서) {new_parts.get('video')}")
+
+    report = {"chosen": chosen, "candidates": tried, "old": old, "new": {"parts": new_parts, "video": new_video},
+              "n": int(len(y)), "n_video": int(vid.sum()), "secs": round(time.time() - t0)}
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    layers.save_blocks(blocks, work / "blocks.npz")
+    (work / "big-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2, default=float))
+    return {"report": report, "F": F, "y": y, "split": split, "groups": groups, "keys": keys, "res_p": res_p, "res_v": res_v,
+            "ip": ip, "blocks": blocks, "chosen": chosen, "old_head_json": old_head_json, "F0": F0, "vid": vid}
+
+
+# ---------------- 5) 배포 파일 ----------------
+
+def deploy_backbone(base_onnx: str, base_spec: dict, blocks: list[dict], chosen: str, out_dir: str, probe_onnx: str,
+                    probe_parts: list[str], log=print) -> dict:
+    """고른 방식의 폰용 백본을 만들고, 학습 쪽 계산(시험용 백본 날값 → features)과 똑같이 나오는지 확인해요."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    tmp = out / "deploy.tmp.onnx"
+    dim = layers.build_deploy(base_onnx, tmp, blocks)
+    digest = backbones.sha256(tmp)
+    name = base_spec.get("name") or base_spec["id"].split("@")[0]
+    final = out / f"{name}.{chosen.replace('+', '-')}.{digest[:8]}.onnx"
+    tmp.replace(final)
+    x = backbones.probe_images(int(base_spec["size"]), base_spec["mean"], base_spec["std"])
+    import onnxruntime as ort
+
+    sp = ort.InferenceSession(str(probe_onnx), providers=["CPUExecutionProvider"])
+    sd = ort.InferenceSession(str(final), providers=["CPUExecutionProvider"])
+    raw = np.concatenate([sp.run(["embeds"], {"pixel_values": x[i:i + 6]})[0] for i in range(0, len(x), 6)])
+    want = layers.features(raw, probe_parts, blocks)
+    got = layers.l2(np.concatenate([sd.run(["embeds"], {"pixel_values": x[i:i + 6]})[0] for i in range(0, len(x), 6)]))
+    cos = np.sum(want * got, axis=1)
+    if cos.min() < 0.9999:
+        raise RuntimeError(f"폰용 백본이 학습 쪽과 다르게 계산해요(닮은 정도 최소 {cos.min():.6f}).")
+    spec = {k: v for k, v in base_spec.items() if k not in ("check", "url", "compatible_with", "accel_cos")}
+    spec.update({"id": f"{name}@{digest[:8]}", "path": str(final), "file": final.name, "sha256": digest, "bytes": final.stat().st_size,
+                 "dim": int(dim), "features": chosen, "parts": [b["parts"] for b in blocks], "from": base_spec["id"]})
+    (out / "deploy.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2))
+    log(f"[폰용 백본] {spec['id']}: 길이 {dim}, {spec['bytes'] / 1e6:.1f}MB, 학습 쪽과 닮은 정도 최소 {cos.min():.6f}")
+    return spec
+
+
+def publish(ctx: dict, a, log=print) -> dict:
+    rep = ctx["report"]
+    chosen = ctx["chosen"]
+    probe = json.loads(Path(a.probe_spec).read_text())
+    base_spec = probe["base"]
+    old = rep["old"]
+    new_parts = rep["new"]["parts"]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    version = a.version or pack.version_now()
+    res_p, res_v, F, y, ip = ctx["res_p"], ctx["res_v"], ctx["F"], ctx["y"], ctx["ip"]
+    if res_v is None:
+        sys.exit("영상 자료가 모자라서 영상 머리를 배우지 못했어요.")
+
+    # 방식이 그대로(final)면 백본도 그대로예요. 지금 사진 머리가 같은 사진 시험에서 더 좋으면 그대로 두고 영상 머리만 바꿔요.
+    photo_kept = False
+    if chosen == "final":
+        spec = dict(base_spec)
+        hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
+        oh = ctx["old_head_json"]
+        if oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"] and oh.get("dim") == hj["dim"]:
+            hj = {**oh, "version": version, "backbone": spec["id"], "metrics": old["photo"], "video": hj["video"]}
+            new_parts = {**new_parts, "photo": old["photo"]}
+            photo_kept = True
+            log(f"[사진 머리] 지금 것이 더 좋아서 그대로 써요(AUC {old['photo']['auc']}).")
+    else:
+        spec = deploy_backbone(a.base_onnx, base_spec, ctx["blocks"], chosen, a.work, a.probe_onnx, probe["parts"], log)
+        hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
+
+    # 관문: 이번 학습의 목표인 영상(장면 모아서)을 기본 점수로, 사진은 떨어지지 않았는지 봐요.
+    old_parts = {k: v for k, v in (("photo", old.get("photo")), ("video", (old.get("video") or {}).get("video"))) if v}
+    old_m, new_m = old_parts.get("video"), new_parts.get("video")
+    upgrade = ""
+    if chosen != "final":
+        upgrade = "AI가 중간 단계의 미세한 흔적까지 보도록 바꿨어요."
+    ok, reason = train.gate(old_m, new_m, 0, upgrade="", old_parts=old_parts, new_parts=new_parts)
+    po, pn = old_parts.get("photo"), new_parts.get("photo")
+    if ok and po and pn and pn["fpr_ai"] > max(0.03, po["fpr_ai"] + 0.005):
+        ok, reason = False, f"사진에서 진짜를 AI로 잘못 알리는 비율이 늘었어요: {po['fpr_ai']} → {pn['fpr_ai']}"
+    if ok and old_m is None:
+        reason = "첫 영상 모델이에요."
+    if a.no_publish:
+        ok, reason = False, f"배포하지 않기로 한 실행이에요(관문 결과: {reason})."
+    chk = None
+    try:
+        chk = check.reference(spec["path"] if chosen != "final" else a.base_onnx, spec)
+    except Exception as e:
+        log(f"[점검 자료] 만들지 못했어요: {type(e).__name__}: {str(e)[:200]}")
+    backbone_changed = chosen != "final"
+    decision = {"publish": ok, "reason": reason, "version": version, "backbone_changed": backbone_changed, "chosen": chosen,
+                "photo_kept": photo_kept, "old": old_m, "new": new_m, "old_parts": old_parts, "new_parts": new_parts,
+                "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{version}",
+                "backbone_path": spec["path"] if backbone_changed else None, "upgrade": upgrade}
+    if ok:
+        head_bytes = json.dumps(hj, separators=(",", ":")).encode()
+        (out / "head.json").write_bytes(head_bytes)
+        rep_out = {"backbone": spec, "metrics": new_parts.get("photo"), "thr": hj["thr"], "parts": new_parts, "version": version,
+                   "video_head": {"metrics": res_v["metrics"], "thr": res_v["thr"], "T": res_v["T"], "lam": res_v["lam"], "groups": res_v["groups"]},
+                   "big": {"chosen": chosen, "candidates": rep["candidates"], "families_new": rep["new"]["video"].get("families"),
+                           "families_old": (old.get("video") or {}).get("families"), "holdout_new": new_parts.get("holdout"),
+                           "holdout_old": (old.get("video") or {}).get("holdout")}}
+        (out / "report.json").write_text(json.dumps(rep_out, ensure_ascii=False, indent=2, default=float))
+        if backbone_changed:
+            backbone_url = pack.release_url(a.repo, decision["backbone_tag"], spec["file"])
+        else:
+            backbone_url = (json.loads((Path(a.current) / "manifest.json").read_text())["backbone"]["url"]
+                            if a.current and (Path(a.current) / "manifest.json").exists() else pack.release_url(a.repo, decision["backbone_tag"], spec["file"]))
+        head_url = pack.release_url(a.repo, decision["model_tag"], "head.json")
+        import hashlib
+
+        v = new_parts.get("video", {})
+        notes = (f"영상 AUC {v.get('auc')}, 영상 잡아냄 {v.get('tpr_ai')}, 영상 오경보 {v.get('fpr_ai')}, 의심 이상 {v.get('tpr_sus')}"
+                 f" · 사진 AUC {(new_parts.get('photo') or {}).get('auc')} · 방식 {chosen}")
+        man = pack.manifest(version, spec, backbone_url, head_url, hashlib.sha256(head_bytes).hexdigest(), len(head_bytes), notes=notes, check=chk)
+        (out / "manifest.json").write_text(json.dumps(man, ensure_ascii=False, indent=2))
+        bj = {k: v for k, v in spec.items()}
+        bj["path"] = spec["file"]
+        work = Path(a.work)
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "backbone-chosen.json").write_text(json.dumps(bj, ensure_ascii=False, indent=2))
+        # 매주 학습(익명 기여 자료)이 같은 방식으로 다시 배울 수 있게 고른 방식의 요약값을 남겨요(16비트).
+        np.savez(work / "embeds-chosen.npz", X=ctx["F"].astype(np.float16), y=ctx["y"].astype(np.int8), split=np.asarray(ctx["split"]),
+                 group=np.asarray(ctx["groups"]), key=np.asarray(ctx["keys"]), backbone=spec["id"])
+    (out / "decision.json").write_text(json.dumps(decision, ensure_ascii=False, indent=2, default=float))
+    log(f"[배포 {'함' if ok else '안 함'}] {reason}")
+    return decision
+
+
+def summary_lines(rep: dict, decision: dict) -> list[str]:
+    """사람이 읽는 요약(실행 화면의 '학습 결과')"""
+    L = []
+    o, n = rep["old"], rep["new"]
+
+    def pct(x):
+        return "-" if x is None else f"{100 * x:.1f}%"
+
+    ov, nv = (o.get("video") or {}).get("video"), n["parts"].get("video")
+    if nv:
+        L.append(f"- 영상(장면 모아서): AI 알림 {pct((ov or {}).get('tpr_ai'))} → {pct(nv['tpr_ai'])}, 의심 이상 {pct((ov or {}).get('tpr_sus'))} → {pct(nv['tpr_sus'])}, "
+                 f"진짜 잘못 알림 {pct((ov or {}).get('fpr_ai'))} → {pct(nv['fpr_ai'])}, AUC {(ov or {}).get('auc')} → {nv['auc']}")
+    op, np_ = o.get("photo"), n["parts"].get("photo")
+    if np_:
+        L.append(f"- 사진: AUC {(op or {}).get('auc')} → {np_['auc']}, 알림 {pct((op or {}).get('tpr_ai'))} → {pct(np_['tpr_ai'])}, 잘못 알림 {pct((op or {}).get('fpr_ai'))} → {pct(np_['fpr_ai'])}")
+    fo, fn = (o.get("video") or {}).get("families", {}), (n.get("video") or {}).get("families", {})
+    for k, v in fn.items():
+        if not v:
+            continue
+        ov_ = fo.get(k) or {}
+        L.append(f"  - {k}: 영상 {v['clips']}개, 알림 {pct(ov_.get('over_ai'))} → {pct(v['over_ai'])}, 의심 이상 {pct(ov_.get('over_sus'))} → {pct(v['over_sus'])}")
+    ho, hn = (o.get("video") or {}).get("holdout", {}), n["parts"].get("holdout", {})
+    for k, v in hn.items():
+        ov_ = ho.get(k) or {}
+        L.append(f"  - 처음 보는 {k} ({v['label']}): 영상 {v['clips']}개, 알림 {pct(ov_.get('over_ai'))} → {pct(v['over_ai'])}, 의심 이상 {pct(ov_.get('over_sus'))} → {pct(v['over_sus'])}")
+    L.append(f"- 보는 방식: {rep['chosen']} (후보: " + ", ".join(f"{c} {v['val']['clip_tpr_at2']}" for c, v in rep["candidates"].items()) + ")")
+    L.append(f"- 배포: {'함' if decision['publish'] else '안 함'} ({decision['reason']})")
+    return L

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import backbones, check, contrib, data, pack, train
+from . import backbones, big, check, contrib, data, layers, pack, train
 
 CONTRIB_SCALE = 0.5  # 기여 자료 한 장은 공개 데이터 한 장의 절반 무게
 
@@ -37,7 +37,7 @@ def cmd_embed(a):
         outs = [a.out]
     else:
         outs = [str(Path(a.out) / f"{s['name']}.npz") for s in specs]
-    embs = [Embedder(s, threads=a.threads) for s in specs]
+    embs = [Embedder(s, threads=a.threads, raw=a.raw) for s in specs]
     sources = data.load_sources(a.sources)
     rng = np.random.default_rng(a.seed)
     X = [[] for _ in specs]
@@ -54,9 +54,11 @@ def cmd_embed(a):
 
     import time
     t0 = time.time()
-    for rgb, yy, g, k in data.iter_sources(sources, a.seed):
+    for item in data.iter_sources(sources, a.seed):
+        rgb, yy, g, k = item[:4]
+        sk = item[4] if len(item) > 4 else k  # 나누기 기준(영상은 원본 영상 단위일 수 있어요)
         # holdout 종류는 시험에만(처음 보는 생성기), 나머지는 자료 이름으로 학습·확인·시험을 나눠요(영상은 영상 단위).
-        sp = "test" if g.startswith("holdout:") else data.split_of(k)
+        sp = "test" if g.startswith("holdout:") else data.split_of(sk)
         if g.startswith("v:") or g.startswith("holdout:v:"):
             img = data.screen_like(rgb, rng, train=(sp == "train"))  # 영상 장면: 휴대폰 화면에서 보는 모습처럼
         else:
@@ -73,8 +75,8 @@ def cmd_embed(a):
     n1 = int(np.sum(np.asarray(y) == 1))
     for spec, out, xs in zip(specs, outs, X):
         Path(out).parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(out, X=np.concatenate(xs).astype(np.float32), y=np.asarray(y, np.int8), split=np.asarray(split),
-                            group=np.asarray(group), key=np.asarray(keys), backbone=spec["id"])
+        np.savez_compressed(out, X=np.concatenate(xs).astype(np.float16 if a.raw else np.float32), y=np.asarray(y, np.int8), split=np.asarray(split),
+                            group=np.asarray(group), key=np.asarray(keys), backbone=spec["id"], raw=bool(a.raw))
         print(f"[요약값] {spec['id']}: {len(y)}장 (AI {n1}, 진짜 {len(y) - n1}) → {out}")
 
 
@@ -314,16 +316,70 @@ def cmd_publish(a):
     print(f"[배포 {'함' if ok else '안 함'}] {reason}")
 
 
+def cmd_probe(a):
+    """시험용 여러 층 백본: 지금 배포된 백본(manifest.json + ONNX)에 중간 층 값을 꺼내 붙여요(가중치·계산은 그대로)."""
+    man = json.loads(Path(a.manifest).read_text())
+    b = man["backbone"]
+    if backbones.sha256(a.onnx) != b["sha256"]:
+        sys.exit("내려받은 백본 파일의 확인값이 안내서와 달라요.")
+    base = {**b, "name": b["id"].split("@")[0], "path": str(a.onnx), "file": b["url"].rsplit("/", 1)[-1]}
+    base.pop("url", None)
+    parts = layers.part_names(a.parts)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    onnx_path = out / "probe.onnx"
+    dim = layers.build_probe(a.onnx, onnx_path, parts)
+    digest = backbones.sha256(onnx_path)
+    spec = {**{k: v for k, v in base.items() if k != "check"}, "name": "probe", "id": f"probe@{digest[:8]}", "path": str(onnx_path),
+            "file": onnx_path.name, "sha256": digest, "bytes": onnx_path.stat().st_size, "dim": dim, "parts": parts, "base": base}
+    (out / "probe.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2))
+    print(f"[시험용 백본] {spec['id']}: 부분 {parts}, 길이 {dim} (바탕 {b['id']})")
+
+
+def cmd_plan(a):
+    n = big.plan(a.sources, a.jobs, a.out, dry=a.dry, per_class=a.per_class)
+    print(json.dumps(list(range(n))))
+
+
+def cmd_merge(a):
+    import glob
+
+    paths = sorted(set(p for pat in a.inputs.split(",") for p in glob.glob(pat)))
+    if not paths:
+        sys.exit("모을 요약값 파일이 없어요.")
+    big.merge(paths, a.out)
+
+
+def cmd_big(a):
+    ctx = big.run(a)
+    dec = big.publish(ctx, a)
+    lines = big.summary_lines(ctx["report"], dec)
+    print("\n".join(lines))
+    if a.summary:
+        Path(a.summary).write_text("\n".join(lines) + "\n")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="jinjja_learn")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("export"); s.add_argument("--names", default="clip-b32,clip-b16"); s.add_argument("--out", default="work/backbones"); s.add_argument("--no-quantize", action="store_true"); s.set_defaults(f=cmd_export)
-    s = sub.add_parser("embed"); s.add_argument("--backbone", required=True); s.add_argument("--sources", default="datasets.json"); s.add_argument("--out", required=True); s.add_argument("--augment", type=float, default=0.5); s.add_argument("--seed", type=int, default=0); s.add_argument("--threads", type=int, default=0); s.set_defaults(f=cmd_embed)
+    s = sub.add_parser("embed"); s.add_argument("--backbone", required=True); s.add_argument("--sources", default="datasets.json"); s.add_argument("--out", required=True); s.add_argument("--augment", type=float, default=0.5); s.add_argument("--seed", type=int, default=0); s.add_argument("--threads", type=int, default=0); s.add_argument("--raw", action="store_true", help="길이를 1로 맞추지 않은 날값을 16비트로(여러 층 시험용)"); s.set_defaults(f=cmd_embed)
     s = sub.add_parser("spec"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--out", required=True); s.set_defaults(f=cmd_spec)
     s = sub.add_parser("accel"); s.add_argument("--spec", required=True); s.add_argument("--out", required=True); s.add_argument("--dir", default="work/backbones"); s.add_argument("--min-cos", type=float, default=0.98); s.add_argument("--mean-cos", type=float, default=0.995); s.set_defaults(f=cmd_accel)
     s = sub.add_parser("contrib"); s.add_argument("--url", required=True); s.add_argument("--token", required=True); s.add_argument("--backbone", required=True); s.add_argument("--store", required=True); s.set_defaults(f=cmd_contrib)
     s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
     s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)
+    s = sub.add_parser("probe"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--parts", default="final,cls3,cls5,cls7,cls9,mean5,mean9"); s.add_argument("--out", default="work/probe"); s.set_defaults(f=cmd_probe)
+    s = sub.add_parser("plan"); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--jobs", type=int, default=20); s.add_argument("--out", default="work/plan"); s.add_argument("--dry", action="store_true"); s.add_argument("--per-class", type=int, default=None); s.set_defaults(f=cmd_plan)
+    s = sub.add_parser("merge"); s.add_argument("--inputs", required=True, help="파일 이름 무늬(쉼표로 여러 개)"); s.add_argument("--out", required=True); s.set_defaults(f=cmd_merge)
+    s = sub.add_parser("big"); s.add_argument("--embeds", required=True); s.add_argument("--probe-spec", required=True); s.add_argument("--probe-onnx", required=True)
+    s.add_argument("--base-onnx", required=True); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--current"); s.add_argument("--out", default="dist")
+    s.add_argument("--work", default="work/big"); s.add_argument("--repo", default="owner/repo"); s.add_argument("--version")
+    s.add_argument("--candidates", default="final,final+cls3,final+cls5,final+cls7,final+cls9,final+mean5,final+mean9,final+pca")
+    s.add_argument("--pca", type=int, default=1280); s.add_argument("--sel-lams", type=float, nargs="+", default=[1e-4, 1e-3])
+    s.add_argument("--min-gain-tpr", type=float, default=0.02); s.add_argument("--min-gain-auc", type=float, default=0.005)
+    s.add_argument("--frontier-weight", type=float, default=1.5); s.add_argument("--hard-weight", type=float, default=1.5)
+    s.add_argument("--no-publish", action="store_true"); s.add_argument("--summary"); s.set_defaults(f=cmd_big)
     s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.add_argument("--backbone-onnx"); s.set_defaults(f=cmd_publish)
     a = p.parse_args(argv)
     a.f(a)

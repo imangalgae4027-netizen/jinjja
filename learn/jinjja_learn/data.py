@@ -217,12 +217,13 @@ def _fetch(src: dict, rel: str, tmp: str, log=print) -> str:
 
     from huggingface_hub import hf_hub_download
 
-    for attempt in range(4):
+    tries = int(src.get("retries", 4))
+    for attempt in range(tries):
         try:
             return hf_hub_download(src["repo"], rel, repo_type="dataset", local_dir=tmp)
-        except Exception as e:  # 잠깐 끊기거나 429(너무 자주): 조금 쉬었다가 다시
-            log(f"  [{src['name']}] {rel} 받기 다시 시도({attempt + 1}): {type(e).__name__}: {str(e)[:160]}")
-            time.sleep(5 * (attempt + 1))
+        except Exception as e:  # 잠깐 끊기거나 429(너무 자주): 조금 쉬었다가 다시(여러 컴퓨터가 한꺼번에 받으면 더 오래 쉬어요)
+            log(f"  [{src['name']}] {rel} 받기 다시 시도({attempt + 1}/{tries}): {type(e).__name__}: {str(e)[:160]}")
+            time.sleep(min(90, 5 * (attempt + 1) ** 2))
     raise RuntimeError(f"{rel}을 받지 못했어요.")
 
 
@@ -235,6 +236,10 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
     groups = dict(src.get("groups", {}))
     holdout = dict(src.get("holdout", {}))
     want = {**{g: int(n) for g, n in groups.items()}, **{g: int(n) for g, n in holdout.items()}}
+    # part: {폴더: [k, m]} 이면 그 폴더의 조각 중 (정렬한 순서) % m == k 인 것만 써요(여러 컴퓨터가 나눠 받을 때).
+    part = {g: (int(v[0]), int(v[1])) for g, v in dict(src.get("part", {})).items()}
+    # by_src: 같은 원본 영상(src 칸)에서 나온 영상(창 나누기, 다시 만든 쌍둥이 등)은 학습·확인·시험 중 한 곳에만 가게 해요.
+    by_src = bool(src.get("split_by_src", False))
     k = int(src.get("frames", 2))
     files = _video_files(src)
     rng = np.random.default_rng(seed)
@@ -242,6 +247,9 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
     total = {0: 0, 1: 0}
     for g, cap in want.items():
         shards = files.get(g, [])
+        if g in part:
+            k_, m_ = part[g]
+            shards = [f for i, f in enumerate(sorted(shards)) if i % m_ == k_]
         if not shards:
             log(f"  [{src['name']}] 폴더가 없어요: {g}")
             continue
@@ -258,7 +266,7 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
                 continue
             try:
                 pf = pq.ParquetFile(path)
-                cols = [c for c in ("id", "label", "video") if c in pf.schema_arrow.names]
+                cols = [c for c in ("id", "label", "video", "src") if c in pf.schema_arrow.names]
                 if "video" not in cols or "label" not in cols:
                     log(f"  [{src['name']}] {rel}: video·label 칸이 없어요")
                     continue
@@ -278,12 +286,14 @@ def iter_video_parquet(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np
                             bad += 1
                             continue
                         rid = row.get("id") or f"{rel}:{j}"
+                        sv = str(row.get("src") or "").strip()
+                        skey = f"{src['name']}:src:{sv}" if by_src and sv else f"{src['name']}:{rid}"
                         took += 1
                         total[y] += 1
                         for fi, rgb in enumerate(frames):
                             if min(rgb.shape[:2]) < 64:
                                 continue
-                            yield rgb, y, tag, f"{src['name']}:{rid}#{fi}"
+                            yield rgb, y, tag, f"{src['name']}:{rid}#{fi}", skey
             finally:
                 if not src.get("local"):
                     try:

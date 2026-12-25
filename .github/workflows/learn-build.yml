@@ -2,8 +2,8 @@
 #  - 처음 한 번: Actions 탭 → 'AI 모델 만들기' → Run workflow (mode: full)
 #    백본 후보(clip-b32, clip-b16)를 내보내고, 공개 데이터셋(AI 사진 + AI 영상)으로 학습해 점수가 좋은 쪽을 배포해요. 1~4시간 걸려요.
 #    점수 차이가 작으면(AUC 0.01 안쪽) 폰에서 가벼운 쪽을 골라요. 지금 배포된 모델보다 나빠지면 배포하지 않아요.
-#  - 매달 1일 자동(mode: refresh): 지금 백본은 그대로 두고 최신 데이터셋으로 판정 머리를 다시 학습해요.
-#    시험 점수가 떨어지면 배포하지 않아요.
+#  - 매달 자동 학습은 'AI 모델 크게 학습하기'(learn-big.yml)가 해요(자료가 훨씬 많아서 컴퓨터 여러 대로 나눠 돌려요).
+#    이 워크플로는 손으로 돌릴 때만 써요(mode: refresh = 지금 백본 그대로, datasets.json의 작은 자료로).
 name: AI 모델 만들기
 
 on:
@@ -32,8 +32,6 @@ on:
         description: '요약값을 다시 만들지 않고 이전 실행의 것(learn-work)을 쓰기: 그 실행 번호. 비우면 새로 만들어요'
         required: false
         default: ''
-  schedule:
-    - cron: '23 17 1 * *' # 매달 2일 새벽 2시 23분(한국 시간)
 
 permissions:
   contents: write

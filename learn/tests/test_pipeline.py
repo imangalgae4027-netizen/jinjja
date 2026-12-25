@@ -424,7 +424,7 @@ class VideoReader(unittest.TestCase):
                    "groups": {"gen-x-ai": 4, "cam-human": 5}, "holdout": {"hold-ai": 3}}
             out = list(data.iter_video_parquet(src, seed=0, log=lambda *a: None))
             clips = {}
-            for rgb, y, g, k in out:
+            for rgb, y, g, k, *_ in out:
                 self.assertIn("#", k)
                 clips.setdefault(k.split("#")[0], []).append((y, g))
                 self.assertEqual(rgb.ndim, 3)

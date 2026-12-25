@@ -24,8 +24,47 @@ def balanced_weights(y: np.ndarray, w: np.ndarray | None = None) -> np.ndarray:
     return out
 
 
+BIG_D = 1024  # 요약값이 이보다 길면(여러 층 백본) 32비트로 나눠 계산해요(메모리를 아끼고 빨라요)
+
+
+def _fit_logreg_big(X: np.ndarray, y: np.ndarray, c: np.ndarray, lam: float, iters: int = 50, chunk: int = 16384) -> np.ndarray:
+    """긴 요약값용 뉴턴 방법: 자료는 32비트 그대로, 헤세 행렬은 조각마다 더해 64비트로 모아요. 반환: [w..., b]"""
+    X32 = np.asarray(X, np.float32)
+    N, D = X32.shape
+    theta = np.zeros(D + 1)
+    reg = np.ones(D + 1)
+    reg[-1] = 0
+    C = float(c.sum())
+    for _ in range(iters):
+        z = (X32 @ theta[:-1].astype(np.float32)).astype(np.float64) + theta[-1]
+        p = sigmoid(z)
+        r = c * (p - y) / C
+        g = np.empty(D + 1)
+        g[:-1] = (X32.T @ r.astype(np.float32)).astype(np.float64) + lam * theta[:-1]
+        g[-1] = r.sum()
+        Wd = c * p * (1 - p) / C
+        H = np.zeros((D + 1, D + 1))
+        for s in range(0, N, chunk):
+            Xc = X32[s:s + chunk]
+            wc = Wd[s:s + chunk].astype(np.float32)
+            Xw = Xc * wc[:, None]
+            H[:D, :D] += (Xw.T @ Xc).astype(np.float64)
+            cs = Xw.sum(axis=0, dtype=np.float64)
+            H[:D, D] += cs
+            H[D, :D] += cs
+            H[D, D] += float(wc.sum(dtype=np.float64))
+        H[np.diag_indices(D + 1)] += lam * reg + 1e-9
+        step = np.linalg.solve(H, g)
+        theta -= step
+        if np.linalg.norm(step) < 1e-6 * (1 + np.linalg.norm(theta)):
+            break
+    return theta
+
+
 def fit_logreg(X: np.ndarray, y: np.ndarray, c: np.ndarray, lam: float, iters: int = 50) -> np.ndarray:
     """뉴턴 방법. 반환: [w..., b] (b에는 벌점 없음)"""
+    if X.shape[1] > BIG_D:
+        return _fit_logreg_big(X, y, c, lam, iters)
     N, D = X.shape
     Xb = np.hstack([X.astype(np.float64), np.ones((N, 1))])
     theta = np.zeros(D + 1)
@@ -253,7 +292,7 @@ def video_thr(thr: dict) -> dict:
 def train_head(X, y, split, groups, w=None, lams=(1e-4, 1e-3, 1e-2, 1e-1), anchors_per_class=100, keys=None):
     """X: (N, D) 길이 1 요약값, y: 0/1, split: 'train'/'val'/'test', w: 자료별 무게(기여 자료는 낮게)
     keys: 자료 이름(영상 장면은 '영상키#번호'). 있으면 영상용 기준값(vsus·vai·vlow)도 정해요."""
-    X = np.asarray(X, np.float64)
+    X = np.asarray(X, np.float64 if np.shape(X)[1] <= BIG_D else np.float32)
     y = np.asarray(y, np.float64)
     split = np.asarray(split)
     w = np.ones(len(y)) if w is None else np.asarray(w, np.float64)
@@ -309,7 +348,7 @@ def _clip_scores(p: np.ndarray, y: np.ndarray, keys: list[str]) -> tuple[np.ndar
 
 def breakdown(X, y, split, groups, keys, theta_w, b: float, T: float, thr: dict) -> dict:
     """시험 자료를 나눠서 점수를 봐요: 사진, 영상 장면, 영상 하나(장면 모아서), 처음 보는 생성기(holdout)."""
-    X = np.asarray(X, np.float64)
+    X = np.asarray(X, np.float64 if np.shape(X)[1] <= BIG_D else np.float32)
     y = np.asarray(y, np.float64)
     split = np.asarray(split)
     te = split == "test"

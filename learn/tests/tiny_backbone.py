@@ -71,3 +71,53 @@ def synth_images(root: Path, n: int = 80, seed: int = 0):
                     pat = ((xx + yy) % 2 * 2 - 1) if kind == "genA" else ((xx // 2) % 2 * 2 - 1)
                     img += 7 * pat[..., None]
                 Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(d / f"{i:03d}.png")
+
+
+def build_layered(path: Path, size: int = 32, tokens: int = 5, n_layers: int = 10) -> dict:
+    """진짜 CLIP처럼 층 이름이 있는 작은 백본(층마다 [n, tokens, 768]). 여러 층 백본(layers.py) 시험용.
+
+    마지막 출력 embeds = 마지막 층의 첫 토큰(CLS) → LayerNormalization (진짜 CLIP의 post_layernorm과 같은 모양)
+    """
+    W = 768
+    rng = np.random.default_rng(7)
+    cells = 3 * 4 * 4
+    inits = [numpy_helper.from_array((rng.normal(0, 1, (cells, tokens * W)) / np.sqrt(cells)).astype(np.float32), "W0"),
+             numpy_helper.from_array(np.asarray([0, tokens, W], np.int64), "shape3"),
+             numpy_helper.from_array(np.asarray(0, np.int64), "idx0"),
+             numpy_helper.from_array(np.ones(W, np.float32), "ln_w"), numpy_helper.from_array(np.zeros(W, np.float32), "ln_b")]
+    k = size // 4
+    nodes = [helper.make_node("Conv", ["pixel_values", "W_hp"], ["hp"], group=3, pads=[1, 1, 1, 1]),
+             helper.make_node("Abs", ["hp"], ["hpa"]),
+             helper.make_node("Add", ["pixel_values", "hpa"], ["mix"]),
+             helper.make_node("AveragePool", ["mix"], ["pool"], kernel_shape=[k, k], strides=[k, k]),
+             helper.make_node("Flatten", ["pool"], ["flat"]),
+             helper.make_node("MatMul", ["flat", "W0"], ["tok0"]),
+             helper.make_node("Reshape", ["tok0", "shape3"], ["/m/encoder/layers.0/Add_1_output_0"])]
+    lap = np.array([[0, 1, 0], [1, -4, 1], [0, 1, 0]], np.float32)
+    inits.append(numpy_helper.from_array(np.stack([lap[None]] * 3).astype(np.float32), "W_hp"))
+    prev = "/m/encoder/layers.0/Add_1_output_0"
+    for i in range(1, n_layers):
+        c = numpy_helper.from_array(np.asarray([0.9 + 0.05 * i], np.float32), f"c{i}")
+        mix = numpy_helper.from_array((np.eye(W) + rng.normal(0, 0.02, (W, W))).astype(np.float32), f"M{i}")
+        inits += [c, mix]
+        nodes += [helper.make_node("MatMul", [prev, f"M{i}"], [f"m{i}"]),
+                  helper.make_node("Mul", [f"m{i}", f"c{i}"], [f"s{i}"]),
+                  helper.make_node("Tanh", [f"s{i}"], [f"t{i}"]),
+                  helper.make_node("Add", [prev, f"t{i}"], [f"/m/encoder/layers.{i}/Add_1_output_0"])]
+        prev = f"/m/encoder/layers.{i}/Add_1_output_0"
+    nodes += [helper.make_node("Gather", [prev, "idx0"], ["/m/Gather_output_0"], axis=1),
+              helper.make_node("LayerNormalization", ["/m/Gather_output_0", "ln_w", "ln_b"], ["embeds"], axis=-1, epsilon=1e-5)]
+    graph = helper.make_graph(nodes, "tiny-layered",
+                              [helper.make_tensor_value_info("pixel_values", TensorProto.FLOAT, ["n", 3, size, size])],
+                              [helper.make_tensor_value_info("embeds", TensorProto.FLOAT, ["n", W])], inits)
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 8
+    onnx.checker.check_model(model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    onnx.save(model, str(path))
+    digest = sha256(path)
+    info = {"name": "tinyclip", "id": f"tinyclip@{digest[:8]}", "path": str(path), "file": path.name, "sha256": digest,
+            "bytes": path.stat().st_size, "input": "pixel_values", "output": "embeds", "size": size,
+            "mean": [0.48145466, 0.4578275, 0.40821073], "std": [0.26862954, 0.26130258, 0.27577711], "dim": W}
+    path.with_suffix(".json").write_text(json.dumps(info))
+    return info

@@ -546,7 +546,7 @@ class ScreenWatchService : AccessibilityService() {
       show(Badge.CHECK, "살펴보는 중")
     } else {
       pendingScene = -1L
-      showScene(p, clip, judge, now)
+      showScene(p, clip, judge, now, oneFrame = !clip)
     }
     var labels = emptyList<String>()
     var flags = emptyList<String>()
@@ -569,7 +569,7 @@ class ScreenWatchService : AccessibilityService() {
       if (labels.isNotEmpty()) {
         labelUntil = now + 120_000L // 같은 영상이 이어지는 동안(새 영상이 뜨면 지워요)
         labelText = if (marks.isNotEmpty()) "AI 워터마크 · ${marks[0]}" else "AI 표시 있어요"
-        showScene(p, clip, judge, now)
+        showScene(p, clip, judge, now, oneFrame = asVideo && !clip)
       }
     }
     if (labels.isNotEmpty()) {
@@ -585,11 +585,14 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   // clip: 이 영상의 장면 여러 개를 모은 점수인지(그러면 영상용 기준값으로 판단해요). head: 판단에 쓰는 머리(사진·영상)
-  private fun showScene(pScene: Double, clip: Boolean, head: Head, now: Long) {
+  // oneFrame: 영상의 장면 하나만 본 점수예요. 장면 하나는 잘 흔들려서(편집한 진짜 영상의 모자이크·흐린 장면이 튀어요)
+  // 'AI 의심'은 같은 장면을 두 번 이상 봐서 모은 뒤에만 보여요. 장면 하나로도 'AI 같아요' 기준을 넘으면 바로 보여요.
+  private fun showScene(pScene: Double, clip: Boolean, head: Head, now: Long, oneFrame: Boolean = false) {
     val v = clip
     when {
       labelText.isNotEmpty() && now < labelUntil -> show(Badge.AI, labelText)
       pScene >= head.ai(v) -> show(Badge.AI, "AI 같아요 · ${head.score(pScene, v)}점")
+      oneFrame && pScene >= head.low(v) -> show(Badge.UNSURE, "판단이 어려워요")
       pScene >= head.sus(v) -> show(Badge.SUS, "AI 의심 · ${head.score(pScene, v)}점")
       pScene >= head.low(v) -> show(Badge.UNSURE, "판단이 어려워요")
       else -> show(Badge.LOW, "AI 흔적 적어요")

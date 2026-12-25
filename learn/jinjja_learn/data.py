@@ -174,8 +174,11 @@ def edit_like(im, rng: np.random.Generator):
     return im
 
 
-EDIT_P = 0.4  # 화면 흉내에서 편집(모자이크·흐림·자막·로고)을 넣을 확률
-PHOTO_EDIT_P = 0.25  # 학습용 사진에 편집을 넣을 확률
+# 편집(모자이크·흐림·자막·로고)을 학습 장면에 넣을 확률. 2026-12-25에 0.4(영상)·0.25(사진)로 크게 학습해 봤더니
+# 생성기 대부분은 더 잘 잡았지만 전체 시험 점수(영상 AUC 0.954 → 0.946)와 말하는 사람(Ovi) 잡기가 떨어지고,
+# 진짜 영상의 '의심 이상'도 7.5% → 8.8%로 늘어서 배포하지 않았어요. 그래서 기본은 꺼 둬요(시험해 볼 때만 켜요).
+EDIT_P = 0.0
+PHOTO_EDIT_P = 0.0
 
 
 def screen_like(rgb: np.ndarray, rng: np.random.Generator, train: bool) -> np.ndarray:

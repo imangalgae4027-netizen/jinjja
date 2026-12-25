@@ -1,7 +1,7 @@
 {
   "format": 1,
   "version": "2026.12.22.0000",
-  "created": "2026-12-25T11:50:55Z",
+  "created": "2026-12-25T13:36:31Z",
   "backbone": {
     "id": "tiny@41b09be5",
     "url": "https://github.com/me/jinjja/releases/download/backbone-tiny-41b09be5/tiny.onnx",
@@ -93,9 +93,9 @@
   },
   "head": {
     "url": "https://github.com/me/jinjja/releases/download/model-2026.12.22.0000/head.json",
-    "sha256": "ea9bc5adad0a18409709eafacbbec200bba7ce5479690b9dec75084899272c2c",
-    "bytes": 19122,
+    "sha256": "f5294131386326835faf6a106db51642393e3cf4b9c300be1d0f87366592d946",
+    "bytes": 19085,
     "version": "2026.12.22.0000"
   },
-  "notes": "AUC 0.9938, 답한 것 정확도 0.9648, 답한 비율 1.0, 알림 오경보 0.0333, 잡아냄 0.9259"
+  "notes": "AUC 1.0, 답한 것 정확도 1.0, 답한 비율 1.0, 알림 오경보 0.0, 잡아냄 1.0"
 }

@@ -1,7 +1,7 @@
 // Settings.tsx — 첫 화면 아래 '설정과 정보'(눌러서 펼쳐요): 화면 구석 표시, AI 모델, 어떻게 판단하는지, 도움 전화
 import { useState } from 'react';
 import { Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { badgeOn, setBadge } from '../ai/monitor';
+import { addQuickTile, badgeBig, badgeOn, setBadge, setBadgeBig } from '../ai/monitor';
 import type { ModelState } from '../ai/models';
 import { ModelCard } from './ModelCard';
 import { shadow, type Palette } from './theme';
@@ -20,6 +20,8 @@ export function Settings({ p, model, onChanged, monitor, privacyUrl }: {
 }) {
   const [open, setOpen] = useState(false);
   const [badge, setBadgeState] = useState(badgeOn());
+  const [big, setBigState] = useState(badgeBig());
+  const [tile, setTile] = useState('');
   return (
     <View style={s.wrap}>
       <Pressable
@@ -46,6 +48,30 @@ export function Settings({ p, model, onChanged, monitor, privacyUrl }: {
                   trackColor={{ true: p.acc, false: p.rule }}
                   accessibilityLabel="화면 구석 표시"
                 />
+              </View>
+              <View style={[s.row, s.rowGap]}>
+                <View style={s.flex}>
+                  <Text style={[s.h3, { color: p.ink }]}>표시 크게 보기</Text>
+                  <Text style={[s.small, { color: p.sub }]}>화면 구석 표시의 글씨를 더 크게 보여 드려요.</Text>
+                </View>
+                <Switch
+                  value={big}
+                  onValueChange={v => { setBigState(v); setBadgeBig(v); }}
+                  trackColor={{ true: p.acc, false: p.rule }}
+                  accessibilityLabel="표시 크게 보기"
+                />
+              </View>
+              <View style={s.rowGap}>
+                <Text style={[s.h3, { color: p.ink }]}>알림창에서 켜고 끄기</Text>
+                <Text style={[s.small, { color: p.sub }]}>알림창(빠른 설정)에 '진짜일까' 단추를 두면 앱을 열지 않고 켜고 끌 수 있어요.</Text>
+                <Pressable
+                  onPress={() => { addQuickTile().then(r => setTile(r.text)).catch(() => {}); }}
+                  style={({ pressed }) => [s.btn, { borderColor: p.acc }, pressed && s.pressed]}
+                  accessibilityRole="button"
+                >
+                  <Text style={[s.btnText, { color: p.acc }]}>알림창에 추가하기</Text>
+                </Pressable>
+                {tile ? <Text style={[s.small, s.li, { color: p.ink }]} accessibilityLiveRegion="polite">{tile}</Text> : null}
               </View>
             </View>
           ) : null}
@@ -89,6 +115,9 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.85 },
   card: { borderRadius: 24, padding: 18, marginTop: 12 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  rowGap: { marginTop: 16 },
+  btn: { marginTop: 10, minHeight: 48, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  btnText: { fontSize: 17, fontWeight: '800' },
   h3: { fontSize: 19, fontWeight: '800', marginBottom: 4 },
   small: { fontSize: 15, lineHeight: 22 },
   li: { marginTop: 8 },

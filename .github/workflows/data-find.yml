@@ -8,6 +8,10 @@ on:
         description: '라이선스가 열려 있지 않은 것도 보기'
         type: boolean
         default: false
+      check:
+        description: '사진 학습 자료가 실제로 읽히는지 확인(자료마다 16장만 받아 봐요)'
+        type: boolean
+        default: false
       peek:
         description: '찾기 대신 후보를 자세히 보기(칸 이름·라이선스 줄·진짜 사진 출처). 저장소 이름을 띄어 쓰거나 비우면 기본 목록'
         type: boolean
@@ -31,10 +35,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: pip install huggingface_hub pyarrow fsspec
-      - if: ${{ !inputs.peek }}
+      - if: ${{ inputs.check }}
+        working-directory: learn
+        run: |
+          pip install -q -r requirements.txt
+          python scripts/source_check.py --n 16
+      - if: ${{ !inputs.check }}
+        run: pip install huggingface_hub pyarrow fsspec
+      - if: ${{ !inputs.peek && !inputs.check }}
         run: python learn/scripts/hf_find.py ${{ inputs.all && '--all' || '' }}
-      - if: ${{ inputs.peek }}
+      - if: ${{ inputs.peek && !inputs.check }}
         env:
           REPOS: ${{ inputs.repos }}
         run: python learn/scripts/hf_peek.py $REPOS

@@ -32,6 +32,8 @@ export interface JinjjaNativeModule {
   openAppInfo?(guide?: string | null): boolean;
   stopWatch(): boolean;
   startWatch?(): boolean;
+  // 빠른 설정 타일 추가 부탁: added · already · no · manual(직접 추가) · error:…
+  addTile?(): Promise<string>;
   monitorState(): MonitorState;
   installInfo?(): InstallInfo;
   problems?(since: number): string;

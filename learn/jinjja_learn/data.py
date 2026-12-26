@@ -514,7 +514,7 @@ def _open_hf(src: dict):
 
     img_cols = _img_cols(src)
     extra = [src.get("label", "label") if src.get("label_const") is None else "", src.get("group", ""), src.get("id", ""),
-             src.get("width", ""), src.get("height", "")] + [g for _, g in (src.get("pairs") or [])]
+             src.get("width", ""), src.get("height", "")] + [g for _, g in (src.get("pairs") or [])] + list((src.get("drop") or {}).keys())
     cols = [c for c in dict.fromkeys(img_cols + extra) if c]
     kw = dict(split=src.get("split", "train"), streaming=True)
     if src.get("data_files"):
@@ -592,6 +592,8 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
       width/height + max_pixels: 너무 큰 사진은 받지 않아요(받는 시간을 아껴요)
       group_name: 종류 칸이 없을 때 쓸 종류 이름
       same_id: true — 같은 id의 사진(같은 프롬프트로 만든 여러 장)은 같은 묶음(학습·확인·시험)으로
+      sample_every: k — 조각 안에서 k줄마다 한 줄만(줄이 주인·생성기 순서로 모여 있을 때)
+      drop: {"칸": [값, ...]} — 그 값인 줄은 빼요(예: {"nsfw_flag": ["True"]})
     """
     ds = _open_hf(src)
     label_col = src.get("label", "label")
@@ -609,8 +611,10 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
     n_shards = max(1, int(getattr(ds, "num_shards", 1) or 1))
     # 한 조각에서 너무 많이 가져오지 않아야 여러 생성기와 사진이 고루 섞여요
     cap = per if n_shards == 1 else int(src.get("per_shard", max(50, per // 8)))
-    shard_scan = per * 40 if n_shards == 1 else int(src.get("shard_scan", cap * 6))
-    limit = int(src.get("max_scan", per * 40))
+    # sample_every k: 조각 안에서 k줄마다 한 줄만 봐요(줄이 사진 주인·생성기 순서로 모여 있을 때 고루 섞으려고요. 주소만 있는 자료는 줄 읽기가 싸요)
+    every = max(1, int(src.get("sample_every", 1) or 1))
+    shard_scan = (per * 40 if n_shards == 1 else int(src.get("shard_scan", cap * 6))) * every
+    limit = int(src.get("max_scan", per * 40)) * every
     max_px = int(src.get("max_pixels", 0) or 0)
     order = np.random.default_rng(seed).permutation(n_shards)
     # part [k, m]: 여러 컴퓨터가 나눠 읽을 때 조각 번호 % m == k 인 조각만 읽어요(서로 겹치지 않게)
@@ -656,6 +660,10 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
                     break
                 if all(want[c] <= 0 or took[c] >= cap for c in (0, 1)):
                     break
+                if every > 1 and (j + int(si)) % every:
+                    continue
+                if any(str(row.get(c)) in {str(x) for x in vals} for c, vals in (src.get("drop") or {}).items()):
+                    continue  # 예: 선정적인 사진 표시(nsfw_flag)가 있는 줄은 빼요
                 if const is not None:
                     y = int(const)
                 else:
@@ -732,14 +740,18 @@ def iter_csv_urls(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndar
 
     y = int(src.get("label_const", 0))
     per = int(src.get("per_class", 1000))
-    with tempfile.NamedTemporaryFile(suffix=".csv") as tf:
-        with requests.get(src["csv"], stream=True, timeout=60) as r:
-            r.raise_for_status()
-            for chunk in r.iter_content(1 << 20):
-                tf.write(chunk)
-        tf.flush()
-        with open(tf.name, newline="", encoding="utf-8", errors="replace") as f:
-            rows = list(csv.DictReader(f))
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".csv") as tf:
+            with requests.get(src["csv"], stream=True, timeout=60) as r:
+                r.raise_for_status()
+                for chunk in r.iter_content(1 << 20):
+                    tf.write(chunk)
+            tf.flush()
+            with open(tf.name, newline="", encoding="utf-8", errors="replace") as f:
+                rows = list(csv.DictReader(f))
+    except Exception as e:  # 목록을 못 받으면 이 자료만 빼고 나머지로 해요
+        log(f"  [{src['name']}] 사진 목록을 받지 못해서 건너뛰어요: {type(e).__name__}: {str(e)[:200]}")
+        return
     keep = src.get("keep") or {}
     rows = [r for r in rows if all(any(x in (r.get(c) or "") for x in vals) for c, vals in keep.items())]
     id_col = src.get("id", "id")

@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -18,6 +19,11 @@ import expo.modules.kotlin.modules.ModuleDefinition
 // 자바스크립트에서 부르는 기능 (app/modules/jinjja-native/index.ts)
 // 항상 살펴보기는 다른 프로세스(:watch)에서 돌아서, 상태·쉬기는 파일(watch.json, pause.flag)로 주고받아요.
 class JinjjaNativeModule : Module() {
+  // 앱에서 켜고 끄면 빠른 설정 타일 모양도 바로 맞춰요.
+  private fun refreshTile() {
+    try { android.service.quicksettings.TileService.requestListeningState(ctx, ComponentName(ctx, WatchTile::class.java)) } catch (e: Throwable) {}
+  }
+
   private val ctx: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
 
@@ -187,6 +193,7 @@ class JinjjaNativeModule : Module() {
     Function("stopWatch") {
       Store.writeText(ctx, ScreenWatchService.PAUSE_FLAG, System.currentTimeMillis().toString())
       Store.delete(ctx, "stop.flag")
+      refreshTile()
       true
     }
 
@@ -194,7 +201,34 @@ class JinjjaNativeModule : Module() {
     Function("startWatch") {
       Store.delete(ctx, ScreenWatchService.PAUSE_FLAG)
       Store.delete(ctx, "stop.flag")
+      refreshTile()
       ScreenWatchService.enabled(ctx)
+    }
+
+    // 빠른 설정 타일 추가를 휴대폰에 부탁해요(안드로이드 13부터는 '추가할까요?' 창이 떠요).
+    // 결과: added(추가됨) · already(이미 있어요) · no(추가 안 함) · manual(직접 추가: 13 미만) · error
+    AsyncFunction("addTile") { promise: Promise ->
+      if (Build.VERSION.SDK_INT < 33) {
+        promise.resolve("manual")
+        return@AsyncFunction
+      }
+      try {
+        val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
+        sbm.requestAddTileService(
+          ComponentName(ctx, WatchTile::class.java), "진짜일까",
+          android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.jinjja_stat),
+          java.util.concurrent.Executor { r -> r.run() },
+        ) { code ->
+          promise.resolve(when (code) {
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "added"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "already"
+            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "no"
+            else -> "error:$code"
+          })
+        }
+      } catch (e: Throwable) {
+        promise.resolve("error:" + (e.message ?: e.javaClass.simpleName).take(80))
+      }
     }
 
     Function("monitorState") {

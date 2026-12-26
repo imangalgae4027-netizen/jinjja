@@ -294,6 +294,7 @@ class ScreenWatchService : AccessibilityService() {
   private var shotAt = 0L        // 마지막으로 화면을 본 때
   private var verdictScene = -1L // 판단을 처음 띄운 장면(속도 기록용)
   private var stillNext = false  // 이번에 '사진인지 보는 중'이 됐어요(다음 볼 때를 stillMs에 맞춰요)
+  private var badgeBig = false   // 표시를 크게 보여 주는 중
 
   // 사진 한 장이 끝내 안 오면 다시 시작해요.
   private val watchdog = Runnable {
@@ -367,6 +368,11 @@ class ScreenWatchService : AccessibilityService() {
       return
     }
     setVisible(cfg.badge)
+    if (cfg.badgeBig != badgeBig) {
+      badgeBig = cfg.badgeBig
+      val big = badgeBig
+      main.post { try { badge?.setBig(big) } catch (e: Throwable) {} }
+    }
     if (lowBattery() || hot()) {
       show(Badge.REST, "잠시 쉬는 중")
       schedule(cfg.intervalMs * 3)
@@ -743,16 +749,23 @@ class ScreenWatchService : AccessibilityService() {
       else append(" · AI 흔적 ").append(score).append("점")
       if (danger) append(" · 돈 얘기가 나와요. 조심하세요.")
     }
+    // 왜 알렸는지 한 줄(알림 목록에 보여 드려요)
+    val why = when {
+      labels.isNotEmpty() -> "화면에 '${labels[0]}' 표시가 있어요. 만든 곳이 AI라고 밝힌 거예요."
+      strong && danger -> "이 영상의 장면 ${frames}개가 모두 AI로 만든 영상과 비슷하고, 돈 얘기도 함께 나와요."
+      strong -> "이 영상의 장면 ${frames}개를 모아 봤더니 모두 AI로 만든 영상과 비슷해요."
+      else -> "AI로 만든 흔적이 보이고, 투자·송금 같은 돈 얘기가 함께 나와요."
+    }
     val thumb = saveThumb(bmp, id)
     val rec = JSONObject()
       .put("id", id).put("t", now).put("app", app).put("name", name).put("p", p).put("score", score)
       .put("labels", JSONArray(labels)).put("scam", JSONArray(flags)).put("danger", danger)
-      .put("thumb", thumb).put("e", Detector.b64(e)).put("v", head.version).put("title", title).put("text", text)
+      .put("thumb", thumb).put("e", Detector.b64(e)).put("v", head.version).put("title", title).put("text", text).put("why", why)
     Store.appendLine(this, "alerts.jsonl", rec.toString())
     trimAlerts(now)
     alerts++
     saveState(true)
-    try { Notifier.alert(this, id, title, text) } catch (ex: Throwable) { Log.w(TAG, "notify", ex) }
+    try { Notifier.alert(this, id, title, text, why) } catch (ex: Throwable) { Log.w(TAG, "notify", ex) }
     emit("onAlert", mapOf("id" to id))
   }
 

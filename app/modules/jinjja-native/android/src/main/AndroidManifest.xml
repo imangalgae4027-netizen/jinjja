@@ -40,5 +40,18 @@
     <receiver
         android:name="com.jinjja.nat.ActionReceiver"
         android:exported="false" />
+    <!-- 빠른 설정 타일: 알림창을 내려서 '진짜일까'를 누르면 항상 살펴보기를 켜고 꺼요(안드로이드 11부터). -->
+    <service
+        android:name="com.jinjja.nat.WatchTile"
+        android:enabled="@bool/jinjja_watch_on"
+        android:exported="true"
+        android:icon="@drawable/jinjja_stat"
+        android:label="진짜일까"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+    </service>
   </application>
 </manifest>

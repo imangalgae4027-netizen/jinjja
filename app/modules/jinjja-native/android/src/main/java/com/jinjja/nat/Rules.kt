@@ -25,6 +25,7 @@ class Config(
   val marks: List<Pair<String, Set<String>>> = DEFAULT_MARKS, // AI 생성기 워터마크(이름, 맞춰 볼 글자들)
   val videoApps: Set<String> = DEFAULT_VIDEO_APPS, // 영상만 나오는 앱(틱톡·유튜브): 첫 장면부터 영상 머리로 봐요
   val stillMs: Long = 900L,             // 피드 속 화면 일부: 이만큼 지나도 그대로면 사진으로 보고 사진 머리 점수를 보여요
+  val badgeBig: Boolean = false,        // 화면 구석 표시를 크게(글씨 1.35배)
 ) {
   companion object {
     private fun squash(s: String) = s.replace(Regex("\\s+"), "").lowercase()
@@ -107,6 +108,7 @@ class Config(
         if (marks.isEmpty()) DEFAULT_MARKS else marks,
         if (videoApps.isEmpty()) DEFAULT_VIDEO_APPS else videoApps,
         o.optLong("stillMs", 900L).coerceIn(300L, 5_000L),
+        o.optBoolean("badgeBig", false),
       )
     }
   }

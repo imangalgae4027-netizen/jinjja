@@ -38,14 +38,14 @@ object Notifier {
     return PendingIntent.getBroadcast(ctx, code, i, flags())
   }
 
-  fun alert(ctx: Context, id: String, title: String, text: String) {
+  fun alert(ctx: Context, id: String, title: String, text: String, why: String = "") {
     channels(ctx)
     val base = (id.hashCode() and 0xffff) * 4 + 100
     val n = NotificationCompat.Builder(ctx, CH_ALERT)
       .setSmallIcon(R.drawable.jinjja_stat)
       .setContentTitle(title)
       .setContentText(text)
-      .setStyle(NotificationCompat.BigTextStyle().bigText("$text\n돈을 보내거나 앱을 깔기 전에 꼭 가족에게 물어보세요."))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text + (if (why.isNotEmpty()) "\n왜: $why" else "") + "\n돈을 보내거나 앱을 깔기 전에 꼭 가족에게 물어보세요."))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
       .setAutoCancel(true)

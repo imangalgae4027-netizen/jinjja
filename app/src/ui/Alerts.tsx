@@ -25,6 +25,7 @@ export function AlertList({ p, alerts, onChanged }: { p: Palette; alerts: Alert[
               <Text style={[s.small, { color: p.sub }]}>{ago(a.t)} · {a.text}</Text>
             </View>
           </View>
+          {a.why ? <Text style={[s.why, { color: p.ink, backgroundColor: p.soft }]}>왜 알렸나요? {a.why}</Text> : null}
           {a.fb === null ? (
             <View style={s.fb}>
               <Text style={[s.small, { color: p.ink }]}>확실히 아시면 알려 주세요. 이 폰의 AI가 배워요.</Text>
@@ -59,6 +60,7 @@ const s = StyleSheet.create({
   title: { fontSize: 17, fontWeight: '800' },
   small: { fontSize: 15, lineHeight: 22, marginTop: 6 },
   thumb: { width: 54, height: 96, borderRadius: 10 },
+  why: { fontSize: 15, lineHeight: 22, marginTop: 10, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
   fb: { marginTop: 6 },
   fbRow: { flexDirection: 'row', gap: 10, marginTop: 8 },
   fbBtn: { flex: 1, minHeight: 48, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },

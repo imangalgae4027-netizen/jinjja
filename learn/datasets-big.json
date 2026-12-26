@@ -1,6 +1,219 @@
 [
  {
   "type": "hf",
+  "name": "rapidata-imagen4",
+  "path": "Rapidata/Imagen4_t2i_human_preference",
+  "split": "train",
+  "label_const": 1,
+  "pairs": [
+   [
+    "image1",
+    "model1"
+   ],
+   [
+    "image2",
+    "model2"
+   ]
+  ],
+  "exclude_groups": [
+   "aurora",
+   "grok",
+   "flux-1",
+   "flux-pro",
+   "flux-dev",
+   "luma",
+   "photon",
+   "minimax",
+   "hailuo",
+   "hunyuan"
+  ],
+  "per_class": 3000,
+  "note": "CDLA-Permissive-2.0. 같은 프롬프트로 Imagen 4 Ultra와 다른 생성기(GPT-4o, Imagen 3, DALL-E 3, Midjourney 5.2, Ideogram, Recraft, HiDream 등)가 만든 사진. 약관 때문에 빼는 생성기(Grok/Aurora, FLUX API, Luma, MiniMax, Hunyuan)는 쓰지 않아요."
+ },
+ {
+  "type": "hf",
+  "name": "rapidata-seedream3",
+  "path": "Rapidata/Seedream-3_t2i_human_preference",
+  "split": "train",
+  "label_const": 1,
+  "pairs": [
+   [
+    "image1",
+    "model1"
+   ],
+   [
+    "image2",
+    "model2"
+   ]
+  ],
+  "exclude_groups": [
+   "aurora",
+   "grok",
+   "flux-1",
+   "flux-pro",
+   "flux-dev",
+   "luma",
+   "photon",
+   "minimax",
+   "hailuo",
+   "hunyuan"
+  ],
+  "per_class": 2000,
+  "note": "CDLA-Permissive-2.0. Seedream 3와 비교 생성기의 사진."
+ },
+ {
+  "type": "hf",
+  "name": "nano-banana",
+  "path": "bitmind/nano-banana",
+  "split": "train",
+  "label_const": 1,
+  "group_name": "nano-banana",
+  "id": "id",
+  "per_class": 2500,
+  "note": "MIT. Gemini 2.5 Flash Image(나노 바나나)로 만든 사진 9,457장."
+ },
+ {
+  "type": "hf",
+  "name": "mj-v6",
+  "path": "Photoroom/midjourney-v6-recap",
+  "split": "train",
+  "label_const": 1,
+  "group_name": "midjourney-v6",
+  "id": "id",
+  "same_id": true,
+  "per_class": 1500,
+  "note": "MIT(Photoroom). Midjourney v6 사진. 같은 프롬프트의 4장은 같은 묶음(학습·확인·시험)으로 가요."
+ },
+ {
+  "type": "hf",
+  "name": "commfor-manual",
+  "path": "OwensLab/CommunityForensics",
+  "split": "Manual",
+  "image": "image_data",
+  "label": "label",
+  "fake": [
+   1
+  ],
+  "real": [
+   0
+  ],
+  "only": 1,
+  "group": "model_name",
+  "exclude_groups": [
+   "aurora",
+   "grok",
+   "flux-1",
+   "flux-pro",
+   "flux-dev",
+   "luma",
+   "photon",
+   "minimax",
+   "hailuo",
+   "hunyuan"
+  ],
+  "per_class": 1000,
+  "per_shard": 40,
+  "note": "CC BY 4.0(Community Forensics, Park & Owens, CVPR 2025). 여러 구조의 생성기(GAN·확산 모델 등). AI 사진만 써요(진짜 사진은 이 자료에 없어요).",
+  "drop": {
+   "nsfw_flag": [
+    "True",
+    "true",
+    "1"
+   ]
+  }
+ },
+ {
+  "type": "hf",
+  "name": "commfor-systematic",
+  "path": "OwensLab/CommunityForensics",
+  "split": "Systematic",
+  "image": "image_data",
+  "label": "label",
+  "fake": [
+   1
+  ],
+  "real": [
+   0
+  ],
+  "only": 1,
+  "group": "model_name",
+  "exclude_groups": [
+   "aurora",
+   "grok",
+   "flux-1",
+   "flux-pro",
+   "flux-dev",
+   "luma",
+   "photon",
+   "minimax",
+   "hailuo",
+   "hunyuan",
+   "hentai",
+   "nsfw"
+  ],
+  "per_class": 1000,
+  "per_shard": 30,
+  "note": "CC BY 4.0. Hugging Face의 공개 생성 모델 수천 개에서 고루. 처음 보는 생성기에도 덜 흔들리게요.",
+  "drop": {
+   "nsfw_flag": [
+    "True",
+    "true",
+    "1"
+   ]
+  }
+ },
+ {
+  "type": "hf",
+  "name": "megalith",
+  "path": "madebyollin/megalith-10m",
+  "split": "train",
+  "url": "url_highres",
+  "label_const": 0,
+  "group_name": "megalith-flickr",
+  "per_class": 7000,
+  "sample_every": 40,
+  "fetch_batch": 64,
+  "note": "Flickr 사진 주소 목록(MIT). 사진은 CC0·퍼블릭 도메인·'알려진 저작권 제한 없음'·미국 정부 저작물만. 사람이 걸어 다니며 보는 평범한 사진이에요."
+ },
+ {
+  "type": "hf",
+  "name": "pd12m",
+  "path": "Spawning/PD12M",
+  "split": "train",
+  "url": "url",
+  "label_const": 0,
+  "group": "source",
+  "include_groups": [
+   "Wikimedia Commons",
+   "iNaturalist"
+  ],
+  "width": "width",
+  "height": "height",
+  "max_pixels": 6000000,
+  "id": "id",
+  "per_class": 2500,
+  "sample_every": 20,
+  "fetch_batch": 32,
+  "note": "CDLA-Permissive-2.0, 사진은 퍼블릭 도메인·CC0(PD12M). 위키미디어 공용·iNaturalist 사진만, 너무 큰 사진은 빼요."
+ },
+ {
+  "type": "csv_urls",
+  "name": "openimages",
+  "csv": "https://storage.googleapis.com/openimages/2018_04/validation/validation-images-with-rotation.csv",
+  "url": "https://s3.amazonaws.com/open-images-dataset/validation/{ImageID}.jpg",
+  "id": "ImageID",
+  "label_const": 0,
+  "group_name": "openimages",
+  "keep": {
+   "License": [
+    "by/2.0"
+   ]
+  },
+  "per_class": 1500,
+  "note": "Open Images V7 검증 사진(Google). 사진은 CC BY 2.0(각 Flickr 작가). 사람이 나오는 요즘 사진이 많아요. 학습에 쓴 사진 번호와 작가는 모델과 함께 공개해요."
+ },
+ {
+  "type": "hf",
   "name": "openfake",
   "path": "ComplexDataLab/OpenFake",
   "config": "core",
@@ -16,7 +229,8 @@
   "group": "model",
   "id": "image_sha256",
   "per_class": 10000,
-  "note": "OpenFake core 부분(사진). 라이선스 CC-BY-NC-4.0(비상업)이라, 앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요."
+  "note": "(쓰지 않음) OpenFake core. CC-BY-NC-4.0(비상업)이라 2026-12-26부터 상업적으로 쓸 수 있는 자료로 바꿨어요.",
+  "disabled": true
  },
  {
   "type": "video_parquet",

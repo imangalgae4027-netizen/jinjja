@@ -41,7 +41,7 @@ export const VIDEO_APPS = [
 export const SKIP_APPS = ['com.android.settings', 'com.samsung.android.honeyboard', 'com.google.android.inputmethod.latin'];
 
 const PREFS = 'monitor-prefs.json';
-type Prefs = { badge?: boolean };
+type Prefs = { badge?: boolean; big?: boolean };
 
 export function badgeOn(): boolean {
   return store.readJson<Prefs>(PREFS)?.badge !== false;
@@ -50,6 +50,27 @@ export function badgeOn(): boolean {
 export function setBadge(on: boolean) {
   store.writeJson(PREFS, { ...(store.readJson<Prefs>(PREFS) ?? {}), badge: on });
   writeConfig();
+}
+
+// 화면 구석 표시를 크게(글씨 1.35배). 눈이 불편한 분을 위해서요.
+export function badgeBig(): boolean {
+  return store.readJson<Prefs>(PREFS)?.big === true;
+}
+
+export function setBadgeBig(on: boolean) {
+  store.writeJson(PREFS, { ...(store.readJson<Prefs>(PREFS) ?? {}), big: on });
+  writeConfig();
+}
+
+// 빠른 설정(알림창)에 '진짜일까' 타일을 추가해 달라고 휴대폰에 부탁해요. 돌려주는 값은 사람이 읽을 안내예요.
+export async function addQuickTile(): Promise<{ ok: boolean; text: string }> {
+  const manual = "화면 위에서 알림창을 두 번 내린 뒤 연필(편집) 단추를 누르고, '진짜일까'를 위로 끌어다 놓아 주세요.";
+  let r = 'manual';
+  try { r = (await Native?.addTile?.()) ?? 'manual'; } catch { r = 'manual'; }
+  if (r === 'added') return { ok: true, text: '추가했어요. 알림창을 내리면 바로 켜고 끌 수 있어요.' };
+  if (r === 'already') return { ok: true, text: '이미 추가돼 있어요. 알림창을 내리면 보여요.' };
+  if (r === 'no') return { ok: false, text: '추가하지 않았어요. 언제든 다시 누를 수 있어요.' };
+  return { ok: false, text: manual };
 }
 
 export const monitorAvailable = Platform.OS === 'android' && !!Native && (() => { try { return Native!.monitorSupported(); } catch { return false; } })();
@@ -63,6 +84,7 @@ export function writeConfig() {
     videoApps: VIDEO_APPS, // 영상만 나오는 앱(첫 장면부터 영상 판정)
     stillMs: 900,        // 다른 앱의 화면 일부: 0.9초 넘게 그대로면 사진으로 보고 사진 판정 점수를 보여요
     badge: badgeOn(),    // 화면 구석 표시
+    badgeBig: badgeBig(), // 표시를 크게
     intervalMs: 1200,    // 1.2초에 한 번 화면을 봐요(가벼운 일). 새 영상을 빨리 알아채려고요. 바뀐 게 없거나 절전·발열 때는 더 천천히
     sameScene: 10,       // 장면 지문이 10비트 이하로 다르면 멈춘 화면(다시 살펴보지 않아요)
     bigScene: 20,        // 장면 지문이 20비트 넘게 달라지면 새 장면(다음 영상)으로 보고 바로 살펴봐요
@@ -231,6 +253,7 @@ export interface Alert {
   thumb: string; // 미리보기 사진 주소(file://)
   title: string;
   text: string;
+  why: string; // 왜 알렸는지 한 줄(1.4.5부터, 예전 알림은 비어 있어요)
   fb: 0 | 1 | null;
 }
 
@@ -248,6 +271,7 @@ export function readAlerts(): Alert[] {
         id: String(j.id), t: Number(j.t) || 0, app: String(j.app ?? ''), name: String(j.name ?? ''), score: Number(j.score) || 0,
         labels: Array.isArray(j.labels) ? j.labels.map(String) : [], scam: Array.isArray(j.scam) ? j.scam.map(String) : [],
         danger: !!j.danger, thumb: j.thumb ? base + String(j.thumb) : '', title: String(j.title ?? ''), text: String(j.text ?? ''),
+        why: String(j.why ?? ''),
         fb: j.fb === 0 || j.fb === 1 ? j.fb : null,
       });
     } catch { /* 깨진 줄은 건너뛰어요 */ }

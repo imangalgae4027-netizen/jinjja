@@ -62,13 +62,34 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
   }
 
   private fun dp(v: Int): Int = (v * density).roundToInt()
+  private fun dpk(v: Int): Int = (v * density * k).roundToInt()
+
+  // 크게 보기(글씨·점·여백 1.35배). 눈이 불편한 분을 위해 앱 설정에서 켜요.
+  private var k = 1f
+  fun setBig(on: Boolean) {
+    val nk = if (on) 1.35f else 1f
+    if (nk == k) return
+    k = nk
+    sizeUp()
+  }
+
+  private fun sizeUp() {
+    val r = root ?: return
+    r.setPadding(dpk(12), dpk(7), dpk(14), dpk(7))
+    val dl = LinearLayout.LayoutParams(dpk(11), dpk(11))
+    dl.setMarginEnd(dpk(8))
+    dot?.setLayoutParams(dl)
+    label?.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * k)
+    if (state >= 0) { val s0 = state; val t0 = text; state = -1; set(s0, t0) }
+    r.post { remember(); fit() }
+  }
   private fun screenW(): Int = ctx.resources.displayMetrics.widthPixels
   private fun screenH(): Int = ctx.resources.displayMetrics.heightPixels
 
   private fun pill(color: Int): GradientDrawable {
     val g = GradientDrawable()
     g.setShape(GradientDrawable.RECTANGLE)
-    g.setCornerRadius(dp(20).toFloat())
+    g.setCornerRadius(dpk(20).toFloat())
     g.setColor(color)
     return g
   }
@@ -84,13 +105,13 @@ class Badge(private val ctx: Context, private val onTap: () -> Unit) {
     val r = LinearLayout(ctx)
     r.setOrientation(LinearLayout.HORIZONTAL)
     r.setGravity(Gravity.CENTER_VERTICAL)
-    r.setPadding(dp(12), dp(7), dp(14), dp(7))
+    r.setPadding(dpk(12), dpk(7), dpk(14), dpk(7))
     val d = View(ctx)
-    val dl = LinearLayout.LayoutParams(dp(11), dp(11))
-    dl.setMarginEnd(dp(8))
+    val dl = LinearLayout.LayoutParams(dpk(11), dpk(11))
+    dl.setMarginEnd(dpk(8))
     r.addView(d, dl)
     val t = TextView(ctx)
-    t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+    t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f * k)
     t.setTypeface(Typeface.DEFAULT_BOLD)
     t.setMaxLines(1)
     r.addView(t, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))

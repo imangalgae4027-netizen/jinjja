@@ -15,8 +15,11 @@ GitHub Actions(공개 저장소면 무료)에서 돌아요. 직접 돌릴 때는
 
 ## 자료 넣기 (`datasets.json`)
 
-- `type: "hf"`: Hugging Face 데이터셋. 기본은 **OpenFake**(정치·사회 장면, 최신 생성기 포함)예요.
-  - 라이선스가 **CC-BY-NC-4.0(비상업)**이에요. 무료 앱으로 시작하기에는 괜찮지만, **앱으로 돈을 벌기 전에는 상업 이용이 되는 데이터로 바꿔야 해요.**
+- `type: "hf"`: Hugging Face 데이터셋. 크게 학습(`datasets-big.json`)의 사진은 **상업적으로 써도 되는 자료**만 써요(출처: [DATA-CREDITS.md](DATA-CREDITS.md)).
+  - 예전 기본이던 OpenFake(CC-BY-NC-4.0, 비상업)는 2026-12-26에 껐어요(`disabled`).
+  - 더 쓸 수 있는 칸: `label_const`(모두 AI/모두 진짜), `only`(한쪽만), `url`(사진 주소 칸), `pairs`(한 줄에 사진 여러 장), `exclude_groups`/`include_groups`(생성기·출처 고르기), `files`(Parquet 무늬: 몇 줄씩 흘려 읽어 메모리를 아껴요), `sample_every`, `drop`, `max_pixels`. 자세한 설명은 `jinjja_learn/data.py`의 `iter_hf`에 있어요.
+- `type: "csv_urls"`: 사진 목록(CSV)과 사진 주소 틀(예: Open Images 검증 사진).
+- 자료가 실제로 읽히는지는 Actions → '상업용 학습 자료 찾기' → check를 켜고 돌리면 자료마다 16장씩 받아 봐요.
   - 로그인이 필요한 데이터셋은 저장소 Secrets에 `HF_TOKEN`을 넣어요.
   - 아주 큰 데이터셋(OpenFake는 약 3TB)을 다 받지 않아요. 파일 조각을 무작위로 골라 조각마다 조금씩(`per_shard`, 기본은 목표의 1/8) 읽어서 여러 생성기가 고루 섞이게 해요.
   - 큰 섞기 버퍼는 쓰지 않아요. 큰 사진이 많으면 버퍼가 2GB를 넘어 `offset overflow` 오류가 났어요.

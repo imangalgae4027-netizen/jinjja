@@ -76,13 +76,13 @@ jinjja/
 ### 2. 첫 AI 모델 만들기 (1~3시간, 무료)
 1. 저장소의 **Actions** 탭 → **AI 모델 만들기** → **Run workflow** (mode: `full`).
 2. 백본 후보 두 개(CLIP B/32, B/16)를 내보내고, 공개 데이터셋으로 학습해서 시험 점수가 좋은 쪽을 골라 **Releases**에 올려요.
-   - AI 사진: OpenFake core(AI·진짜 각 5,000장)
+   - 사진: 상업적으로 써도 되는 공개 자료(AI 사진 약 11,000장: Imagen 4·Seedream 3·GPT-4o·나노 바나나·Midjourney v6·Community Forensics 등 / 진짜 사진 약 11,000장: Megalith(CC0·퍼블릭 도메인)·PD12M·Open Images). 자세한 출처는 [learn/DATA-CREDITS.md](learn/DATA-CREDITS.md)
    - AI 영상: gpttrace-video-v1에서 생성기·출처 폴더마다 정한 개수(AI 영상 약 5,700개, 진짜 영상 약 6,200개). 영상마다 장면 1~2장을 꺼내, 휴대폰 화면에서 보이는 모습처럼 줄이고 압축해서 배워요.
    - 백본 계산은 정수로 바꿔요(가중치는 그대로). 휴대폰에서 2~3배 빨라지고, 실제 사진에서 원래와 거의 같을 때만 써요.
 3. 끝나면 실행 화면 아래 '학습 결과'에 AUC, 알림 오경보율, 잡아낸 비율이 나와요. 사진·영상 장면 하나·영상(장면 모아서)·처음 보는 생성기 점수도 따로 나와요.
 
 **학습 자료와 라이선스**: 영상과 사진은 학습 때 내려받아 요약값(숫자)만 만들고, 저장소나 릴리스에 다시 올리거나 나눠 주지 않아요.
-- [OpenFake](https://huggingface.co/datasets/ComplexDataLab/OpenFake): CC BY-NC 4.0(비상업). 앱으로 돈을 벌기 전에는 상업 이용이 되는 자료로 바꿔야 해요.
+- 사진: 2026-12-26부터 상업적으로 써도 되는 자료로만 배워요(CC0·퍼블릭 도메인·CC BY·MIT·Apache·CDLA-Permissive). 예전에 쓰던 OpenFake(CC BY-NC 4.0, 비상업)는 껐어요. 출처와 표시할 저작자는 [learn/DATA-CREDITS.md](learn/DATA-CREDITS.md)에 있어요.
 - [gpttrace-video-v1](https://huggingface.co/datasets/nakas/gpttrace-video-v1): 폴더(줄)마다 라이선스가 달라요(CC BY, CC BY-SA, Apache-2.0, MIT, CC0 등, 각 줄의 licence 칸). Sora·Veo·Kling 같은 닫힌 모델의 결과물은 그 회사 약관도 따라요. 평가 전용 폴더와 'no-licence-drop' 폴더는 학습에 쓰지 않아요.
 4. 모델 주소는 `https://github.com/<아이디>/<저장소>/releases/latest/download/manifest.json` 이에요.
 

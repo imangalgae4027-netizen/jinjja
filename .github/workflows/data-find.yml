@@ -49,10 +49,12 @@ jobs:
           echo "실패한 자료: $fail개"
           [ "$fail" = 0 ]
       - if: ${{ !inputs.check }}
-        run: pip install huggingface_hub pyarrow fsspec
+        run: pip install huggingface_hub pyarrow fsspec numpy requests
+      - if: ${{ inputs.repos == '--credits' }}
+        run: python learn/scripts/credits.py --sources learn/datasets-big.json --reproduce 4
       - if: ${{ !inputs.peek && !inputs.check }}
         run: python learn/scripts/hf_find.py ${{ inputs.all && '--all' || '' }}
-      - if: ${{ inputs.peek && !inputs.check }}
+      - if: ${{ inputs.peek && !inputs.check && inputs.repos != '--credits' }}
         env:
           REPOS: ${{ inputs.repos }}
         run: python learn/scripts/hf_peek.py $REPOS

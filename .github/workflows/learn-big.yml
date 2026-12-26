@@ -210,6 +210,8 @@ jobs:
           # 성적표(사업계획서·발표용): 배포하는 모델이면 릴리스에도 올려요
           if [ -f dist/report.json ]; then
             OLD=""; [ -f current/report.json ] && OLD=current/report.json
+            # Open Images(CC BY 2.0) 작가 표시 목록: 실제로 학습에 들어간 사진만
+            python scripts/credits.py --sources datasets-big.json --keys work/merged.npz > dist/credits-openimages.csv || rm -f dist/credits-openimages.csv
             python scripts/report_card.py dist/report.json $OLD > dist/report-card.md || rm -f dist/report-card.md
           fi
       - name: GitHub 릴리스에 올리기

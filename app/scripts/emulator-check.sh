@@ -18,9 +18,16 @@ problems=0
 shot() {
   adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null
   [ "${SHOTS:-}" = 1 ] || return 0
-  if command -v convert >/dev/null 2>&1; then
-    echo "==== 화면 $1 (base64 jpg)"; convert "$OUT/$1.png" -resize 360x -quality 55 jpg:- | base64 -w0; echo; echo "==== 화면 끝"
-  fi
+  echo "==== 화면 $1 (base64 jpg)"
+  python3 -c "
+import io, sys, base64
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('RGB')
+im = im.resize((360, round(im.height * 360 / im.width)))
+b = io.BytesIO(); im.save(b, 'JPEG', quality=55)
+print(base64.b64encode(b.getvalue()).decode())
+" "$OUT/$1.png" 2>&1 | head -c 200000
+  echo; echo "==== 화면 끝"
 }
 # 화면에서 그 글자를 찾아 가운데를 눌러요(uiautomator).
 tap_text() {

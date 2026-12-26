@@ -90,10 +90,58 @@ def peek(repo: str) -> None:
         print(f"  묶음 파일 {len(tars)}개 예: {sorted(tars)[:4]}")
 
 
+def readme(repo: str, lines: int = 400) -> None:
+    """안내문 전체(앞에서 lines줄)를 보여 줘요."""
+    from huggingface_hub import hf_hub_download
+
+    print(f"\n######## 안내문 {repo}")
+    md = open(hf_hub_download(repo, "README.md", repo_type="dataset"), encoding="utf-8", errors="replace").read()
+    for ln in md.splitlines()[:lines]:
+        print(f"  | {ln[:300]}")
+
+
+def count(repo: str, col: str, files: int = 400) -> None:
+    """Parquet 조각마다 한 칸만 읽어서 값별 개수를 세요(사진은 읽지 않아요)."""
+    from huggingface_hub import HfApi, HfFileSystem
+    import pyarrow.parquet as pq
+
+    fs = HfFileSystem()
+    info = HfApi().dataset_info(repo)
+    pqs = sorted(s.rfilename for s in (info.siblings or []) if s.rfilename.endswith(".parquet"))
+    step = max(1, len(pqs) // files)
+    pick = pqs[::step][:files]
+    c = collections.Counter()
+    rows = 0
+    for f in pick:
+        try:
+            t = pq.read_table(fs.open(f"datasets/{repo}/{f}"), columns=[col])
+            vals = t.column(0).to_pylist()
+            rows += len(vals)
+            c.update(str(v)[:80] for v in vals)
+        except Exception as e:
+            print(f"  [못 읽음] {f}: {type(e).__name__}: {str(e)[:120]}")
+    print(f"\n######## {repo} · {col}: 조각 {len(pick)}/{len(pqs)}개, 줄 {rows}개 (전체 추정 ×{len(pqs) / max(1, len(pick)):.1f})")
+    for v, n in c.most_common(60):
+        print(f"  {n:8d}  {v}")
+
+
 def main() -> None:
     from huggingface_hub import HfApi
 
-    repos = sys.argv[1:] or REPOS
+    args = sys.argv[1:]
+    if args and args[0] in ("--readme", "--count"):
+        # --readme 저장소 [저장소 ...] / --count 저장소:칸 [저장소:칸 ...]
+        for x in args[1:]:
+            try:
+                if args[0] == "--readme":
+                    readme(x)
+                else:
+                    r, col = x.rsplit(":", 1)
+                    count(r, col)
+            except Exception as e:
+                print(f"  [멈춤] {x}: {type(e).__name__}: {str(e)[:200]}")
+        return
+    repos = args or REPOS
     for r in repos:
         try:
             peek(r)

@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       repos:
-        description: '자세히 볼 저장소(띄어쓰기로 구분, 비우면 기본 목록)'
+        description: '자세히 볼 저장소(띄어쓰기로 구분, 비우면 기본 목록). 맨 앞에 --readme(안내문 전체) 또는 --count(저장소:칸 값 세기)'
         required: false
         default: ''
 

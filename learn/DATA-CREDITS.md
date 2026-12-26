@@ -22,7 +22,7 @@
 |---|---|---|---|
 | [madebyollin/megalith-10m](https://huggingface.co/datasets/madebyollin/megalith-10m) | 목록 MIT · 사진 CC0·퍼블릭 도메인·"알려진 저작권 제한 없음"·미국 정부 저작물 | Flickr 사진 | 목록: Ollin Boer Bohan |
 | [Spawning/PD12M](https://huggingface.co/datasets/Spawning/PD12M) | CDLA-Permissive-2.0 · 사진 퍼블릭 도메인·CC0 | 위키미디어 공용·iNaturalist 사진만 | Spawning (Source.Plus) |
-| [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) 검증 사진 | 사진 CC BY 2.0(각 Flickr 작가) · 목록 CC BY 4.0(Google) | 사람이 나오는 요즘 사진 등 | 각 사진의 작가(학습에 쓴 사진 번호를 모델과 함께 공개해요) |
+| [Open Images V7](https://storage.googleapis.com/openimages/web/index.html) 검증 사진 | 사진 CC BY 2.0(각 Flickr 작가) · 목록 CC BY 4.0(Google) | 사람이 나오는 요즘 사진 등 | 각 사진의 작가: 학습에 쓴 사진 번호·작가·원래 페이지 목록을 공개해요([2026.12.26.1017 모델](reports/credits-openimages-2026.12.26.1017.csv), 다음 모델부터는 릴리스의 `credits-openimages.csv`) |
 
 ## 영상
 

@@ -31,6 +31,7 @@ public class Feed extends Activity {
   String mode = "photo";
   long every = 7000;
   int scenes = 4;
+  boolean scroll = false;
   int scene = 0;
   int frame = 0;
   int drawnScene = -1;
@@ -58,6 +59,7 @@ public class Feed extends Activity {
     mode = m != null ? m : "photo";
     every = i.getLongExtra("every", 7000L);
     scenes = i.getIntExtra("scenes", 4);
+    scroll = i.getBooleanExtra("scroll", false);
     h.removeCallbacksAndMessages(null);
     scene = 0;
     h.postDelayed(next, 300L);
@@ -79,6 +81,8 @@ public class Feed extends Activity {
       boolean part = "part".equals(mode);
       boolean video = "video".equals(mode);
       pic = make(scene * 7919 + mode.length() * 31, video ? w + 400 : w, part ? hh * 2 / 5 : (video ? hh + 400 : hh));
+      // scroll: 사람이 피드를 넘길 때처럼 살짝 밀어요(휴대폰이 '화면을 넘겼다'는 신호를 보내요)
+      if (scroll) view.scrollTo(0, (scene % 2) * 2);
       view.invalidate();
       h.postDelayed(next, every);
       if (video) h.postDelayed(anim, 66L);

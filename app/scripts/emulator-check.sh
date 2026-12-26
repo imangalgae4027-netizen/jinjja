@@ -14,6 +14,22 @@ mkdir -p "$OUT"
 log() { echo "[$(date +%T)] $*"; echo "$*" >> "$OUT/summary.txt"; }
 sh_() { timeout 90 adb shell "$@" 2>/dev/null | tr -d '\r'; }
 problems=0
+# SHOTS=1이면 화면 사진을 작은 JPEG(base64)로 실행 기록에도 남겨요(결과 파일을 못 받아 볼 때 화면 확인용).
+shot() {
+  adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null
+  [ "${SHOTS:-}" = 1 ] || return 0
+  if command -v convert >/dev/null 2>&1; then
+    echo "==== 화면 $1 (base64 jpg)"; convert "$OUT/$1.png" -resize 360x -quality 55 jpg:- | base64 -w0; echo; echo "==== 화면 끝"
+  fi
+}
+# 화면에서 그 글자를 찾아 가운데를 눌러요(uiautomator).
+tap_text() {
+  sh_ "uiautomator dump /sdcard/ui.xml" >/dev/null
+  local b; b=$(sh_ "cat /sdcard/ui.xml" | grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | head -1 | grep -o '\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]' | sed 's/\]\[/,/; s/[][]//g' | tr ',' ' ')
+  [ -n "$b" ] || { echo "글자를 못 찾았어요: $1"; return 1; }
+  set -- $b
+  sh_ input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+}
 
 timeout 60 adb root >/dev/null 2>&1; sleep 4; timeout 120 adb wait-for-device
 SDK=$(sh_ getprop ro.build.version.sdk)
@@ -92,7 +108,13 @@ fi
 if echo "$chk" | grep -q '"photo":"ok"'; then log "사진 열기 + AI 모델: 통과"; else log "사진 열기 + AI 모델: 실패"; problems=$((problems+1)); fi
 if echo "$chk" | grep -q '"ocr":"ok"'; then log "글자 읽기(ML Kit): 통과"; else log "글자 읽기(ML Kit): 실패 $(echo "$chk" | grep -o '"ocr":"[^"]*"')"; problems=$((problems+1)); fi
 sleep 3
-adb exec-out screencap -p > "$OUT/app.png" 2>/dev/null
+shot app
+# 설정 화면(펼친 모습)도 남겨요
+if [ "${SHOTS:-}" = 1 ]; then
+  sh_ input swipe 540 1900 540 500 400; sleep 1; sh_ input swipe 540 1900 540 500 400; sleep 1
+  tap_text "설정과 정보" && sleep 2 && shot settings && sh_ input swipe 540 1800 540 600 400 && sleep 1 && shot settings2
+  sh_ am start -W -n $PKG/.MainActivity >/dev/null
+fi
 
 # 4) 항상 살펴보기(안드로이드 11+)
 if [ "$SDK" -ge 30 ]; then
@@ -118,14 +140,31 @@ if [ "$SDK" -ge 30 ]; then
   for i in $(seq 1 10); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":false' && break; done
   if echo "$w" | grep -q '"paused":false' && echo "$w" | grep -q '"running":true'; then log "앱에서 다시 켜기(설정 없이): 통과"
   else log "앱에서 다시 켜기(설정 없이): 실패 ${w:-'(watch.json 없음)'}"; problems=$((problems+1)); fi
+  # 빠른 설정 타일(1.4.5부터): 추가하고 누르면 쉬고, 다시 누르면 다시 켜져야 해요(안드로이드 13+에서 셸로 눌러 봐요).
+  if [ "$SDK" -ge 33 ]; then
+    TILE=$PKG/com.jinjja.nat.WatchTile
+    sh_ cmd statusbar add-tile $TILE >/dev/null; sleep 2
+    sh_ am start -a android.intent.action.DIAL >/dev/null
+    sh_ cmd statusbar click-tile $TILE >/dev/null
+    for i in $(seq 1 8); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":true' && break; done
+    p1=$(echo "$w" | grep -o '"paused":[a-z]*')
+    sh_ cmd statusbar click-tile $TILE >/dev/null
+    for i in $(seq 1 8); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":false' && break; done
+    p2=$(echo "$w" | grep -o '"paused":[a-z]*')
+    sh_ cmd statusbar collapse >/dev/null
+    if [ "$p1" = '"paused":true' ] && [ "$p2" = '"paused":false' ]; then log "빠른 설정 타일(끄기·켜기): 통과"
+    else log "빠른 설정 타일(끄기·켜기): 실패 (${p1:-?} → ${p2:-?})"; problems=$((problems+1)); fi
+  fi
   # 속도: 화면 가득 사진 · 피드 속 사진 · 화면 가득 영상을 7초마다 새로 보여 주고(각 4장면), 첫 판단까지 걸린 시간을 재요.
   if [ -n "$FEED_APK" ] && [ -f "$FEED_APK" ] && timeout 120 adb install -r "$FEED_APK" > "$OUT/feed-install.txt" 2>&1; then
     adb logcat -c 2>/dev/null
+    # 피드 속 사진은 사람이 넘길 때처럼 화면을 살짝 밀어요(스크롤 신호). 나머지는 저절로 바뀌는 화면이에요.
     for mode in photo part video; do
-      sh_ am start -n com.jinjja.testfeed/.Feed --es mode $mode --el every 7000 --ei scenes 4 >/dev/null
+      sc=false; [ "$mode" = part ] && sc=true
+      sh_ am start -n com.jinjja.testfeed/.Feed --es mode $mode --el every 7000 --ei scenes 4 --ez scroll $sc >/dev/null
       sleep 31
     done
-    adb exec-out screencap -p > "$OUT/feed.png" 2>/dev/null
+    shot feed
     sh_ am start -a android.intent.action.DIAL >/dev/null
     adb logcat -d -s JINJJA_FEED:I JinjjaWatch:I > "$OUT/speed-log.txt" 2>/dev/null
     python3 "$HERE/speed.py" "$OUT/speed-log.txt" > "$OUT/speed.txt" 2>&1
@@ -137,7 +176,7 @@ if [ "$SDK" -ge 30 ]; then
     log "속도 재기: 시험 화면 앱이 없어서 건너뛰었어요"
   fi
   sleep 8
-  adb exec-out screencap -p > "$OUT/watch.png" 2>/dev/null
+  shot watch
   sh_ "dumpsys activity exit-info $PKG" > "$OUT/exit-info.txt"
 else
   log "항상 살펴보기: 안드로이드 11 미만이라 없음(정상). 접근성 목록에 보이는지: $(sh_ "dumpsys accessibility" | grep -c ScreenWatchService)"

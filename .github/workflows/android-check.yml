@@ -123,7 +123,7 @@ jobs:
           # 보급형 폰처럼: 램 3GB · 코어 4개
           - { name: android-14-3gb, api: 34, img: google_apis, arch: x86_64, ram: 3072, cores: 4 }
           - { name: android-15-16kb, api: 35, img: google_apis_ps16k, arch: x86_64, ram: 4096, cores: 4 }
-          - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096, cores: 6 }
+          - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096, cores: 6, shots: 1 }
     steps:
       - uses: actions/checkout@v5
         if: ${{ inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name)) }}
@@ -195,6 +195,7 @@ jobs:
           # 속도 재기용 시험 화면 앱(사람 사진 없이 사진 같은 무늬를 그려요)을 만들어요. 몇 초면 끝나요.
           FEED=""
           if [ ${{ matrix.api }} -ge 30 ]; then bash app/scripts/testfeed/build.sh /tmp/testfeed.apk && FEED=/tmp/testfeed.apk || echo "시험 화면 앱을 만들지 못했어요(속도 재기는 건너뛰어요)"; fi
+          export SHOTS="${{ matrix.shots || '' }}"
           rc=0; timeout 1800 bash app/scripts/emulator-check.sh check/app-release.apk out model "$FEED" || rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc

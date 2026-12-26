@@ -3,9 +3,11 @@
 #  1) 설치 → 2) AI 모델 준비(와이파이면 앱이 스스로 받고, 아니면 미리 받은 파일을 넣어요)
 #  3) 앱의 'AI 엔진 점검'(정해진 무늬 사진, 사진·화면 안 씀) → 4) 안드로이드 11+: 항상 살펴보기 켜고 엔진 점검
 #  5) 꺼진 기록(logcat·exit-info)과 화면 사진을 남겨요.
-# 사용: emulator-check.sh <apk> <결과 폴더> <모델 파일 폴더>
+#  6) 안드로이드 11+: 속도 — 시험 화면 앱(사람 사진 없이 사진 같은 무늬)이 새 장면을 그린 때부터 첫 판단이 뜰 때까지
+# 사용: emulator-check.sh <apk> <결과 폴더> <모델 파일 폴더> [시험 화면 앱 apk]
 set -uo pipefail
-APK=$1; OUT=$2; MODEL=$3
+APK=$1; OUT=$2; MODEL=$3; FEED_APK=${4:-}
+HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=io.github.imangalgae4027netizen.jinjja
 D=/data/data/$PKG/files/jinjja
 mkdir -p "$OUT"
@@ -116,6 +118,24 @@ if [ "$SDK" -ge 30 ]; then
   for i in $(seq 1 10); do sleep 2; w=$(sh_ "cat $D/watch.json"); echo "$w" | grep -q '"paused":false' && break; done
   if echo "$w" | grep -q '"paused":false' && echo "$w" | grep -q '"running":true'; then log "앱에서 다시 켜기(설정 없이): 통과"
   else log "앱에서 다시 켜기(설정 없이): 실패 ${w:-'(watch.json 없음)'}"; problems=$((problems+1)); fi
+  # 속도: 화면 가득 사진 · 피드 속 사진 · 화면 가득 영상을 7초마다 새로 보여 주고(각 4장면), 첫 판단까지 걸린 시간을 재요.
+  if [ -n "$FEED_APK" ] && [ -f "$FEED_APK" ] && timeout 120 adb install -r "$FEED_APK" > "$OUT/feed-install.txt" 2>&1; then
+    adb logcat -c 2>/dev/null
+    for mode in photo part video; do
+      sh_ am start -n com.jinjja.testfeed/.Feed --es mode $mode --el every 7000 --ei scenes 4 >/dev/null
+      sleep 31
+    done
+    adb exec-out screencap -p > "$OUT/feed.png" 2>/dev/null
+    sh_ am start -a android.intent.action.DIAL >/dev/null
+    adb logcat -d -s JINJJA_FEED:I JinjjaWatch:I > "$OUT/speed-log.txt" 2>/dev/null
+    python3 "$HERE/speed.py" "$OUT/speed-log.txt" > "$OUT/speed.txt" 2>&1
+    while IFS= read -r line; do log "$line"; done < "$OUT/speed.txt"
+    w=$(sh_ "cat $D/watch.json")
+    log "AI 계산 한 번(평균): $(echo "$w" | grep -o '"inferMs":[0-9]*' | cut -d: -f2)ms · 알아챈 뒤 첫 판단(평균): $(echo "$w" | grep -o '"sceneMs":[0-9]*' | cut -d: -f2)ms"
+    grep -q "판단이 뜨지 않았어요" "$OUT/speed.txt" && problems=$((problems+1))
+  else
+    log "속도 재기: 시험 화면 앱이 없어서 건너뛰었어요"
+  fi
   sleep 8
   adb exec-out screencap -p > "$OUT/watch.png" 2>/dev/null
   sh_ "dumpsys activity exit-info $PKG" > "$OUT/exit-info.txt"

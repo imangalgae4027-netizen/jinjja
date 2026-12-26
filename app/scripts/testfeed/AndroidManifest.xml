@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 속도 재기용 시험 화면 앱(가상 폰 점검에서만 설치해요). 권한이 하나도 없어요. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.jinjja.testfeed">
+  <application android:label="진짜일까 시험 화면" android:allowBackup="false">
+    <activity android:name=".Feed" android:exported="true" android:launchMode="singleTop"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

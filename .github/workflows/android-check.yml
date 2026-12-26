@@ -1,7 +1,8 @@
 # 안드로이드 점검: 진짜 안드로이드 빌드를 만들고, 여러 안드로이드 버전의 가상 폰(에뮬레이터)에서 돌려 봐요. (무료)
 #  - 빌드: EAS와 같은 방식(expo prebuild → gradle)으로 4가지 CPU(arm64, arm32, x86_64, x86) APK를 만들어요.
 #  - 검사: 예전 안드로이드에 없는 기능을 쓰는지(lint NewApi), 16KB 페이지 폰에서 열리는지(ELF·zip 정렬)
-#  - 가상 폰: 안드로이드 7.0 · 7.1 · 8 · 9 · 11 · 13 · 15(16KB 페이지) · 16에서 설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 꺼짐 기록
+#  - 가상 폰: 안드로이드 7.0 · 7.1 · 8 · 9 · 10 · 11 · 11(램 2GB) · 12 · 13 · 14(램 3GB) · 15(16KB 페이지) · 16에서
+#    설치 → AI 엔진 점검 → 항상 살펴보기 점검 → 속도(첫 판단까지) → 꺼짐 기록
 #  실행: Actions → '안드로이드 점검' → Run workflow. 결과 파일(APK, 화면 사진, 기록)은 실행 화면 아래 Artifacts에 있어요.
 name: 안드로이드 점검
 
@@ -112,9 +113,15 @@ jobs:
           - { name: android-7.1, api: 25, img: google_apis, arch: x86_64, ram: 2048, cores: 2 }
           - { name: android-8, api: 26, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
           - { name: android-9, api: 28, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
+          - { name: android-10, api: 29, img: google_apis, arch: x86_64, ram: 3072, cores: 4 }
           - { name: android-11, api: 30, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
+          # 싼 폰처럼: 램 2GB · 코어 2개(안드로이드 11, 항상 살펴보기가 되는 가장 낮은 버전)
+          - { name: android-11-2gb, api: 30, img: google_apis, arch: x86_64, ram: 2048, cores: 2 }
+          - { name: android-12, api: 31, img: google_apis, arch: x86_64, ram: 4096, cores: 4 }
           # 코어 8개로 켜서 AI 계산을 코어 4개로 나눠 하는 것도 시험해요(실제 CPU는 4개라 느려도 괜찮아요).
           - { name: android-13, api: 33, img: google_apis, arch: x86_64, ram: 4096, cores: 8 }
+          # 보급형 폰처럼: 램 3GB · 코어 4개
+          - { name: android-14-3gb, api: 34, img: google_apis, arch: x86_64, ram: 3072, cores: 4 }
           - { name: android-15-16kb, api: 35, img: google_apis_ps16k, arch: x86_64, ram: 4096, cores: 4 }
           - { name: android-16, api: 36, img: google_apis, arch: x86_64, ram: 4096, cores: 6 }
     steps:
@@ -185,7 +192,10 @@ jobs:
           fi
           echo "부팅까지 $((SECONDS - start))초"
           sleep 20
-          rc=0; timeout 1500 bash app/scripts/emulator-check.sh check/app-release.apk out model || rc=$?
+          # 속도 재기용 시험 화면 앱(사람 사진 없이 사진 같은 무늬를 그려요)을 만들어요. 몇 초면 끝나요.
+          FEED=""
+          if [ ${{ matrix.api }} -ge 30 ]; then bash app/scripts/testfeed/build.sh /tmp/testfeed.apk && FEED=/tmp/testfeed.apk || echo "시험 화면 앱을 만들지 못했어요(속도 재기는 건너뛰어요)"; fi
+          rc=0; timeout 1800 bash app/scripts/emulator-check.sh check/app-release.apk out model "$FEED" || rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - if: ${{ always() && (inputs.only == '' || contains(format(',{0},', inputs.only), format(',{0},', matrix.name))) }}

@@ -110,6 +110,7 @@ class ScreenWatchService : AccessibilityService() {
   private var alertedScene = -1L // 이미 알린 장면(같은 영상으로 두 번 알리지 않아요)
   private var ocrScene = -1L     // 글자를 읽어 본 장면
   private var sceneMs = 0L       // 새 영상이 보인 뒤 첫 표시까지 걸린 시간(평균)
+  private var firstMs = 0L       // 마지막 장면: 처음 알아챈 때부터 첫 판단을 띄울 때까지
   private var lastAlertAt = 0L
   private var shownState = -1
   private var shownText = ""
@@ -174,7 +175,7 @@ class ScreenWatchService : AccessibilityService() {
         .put("running", running).put("pid", Process.myPid()).put("since", since)
         .put("scans", scans).put("alerts", alerts).put("reason", reason).put("beat", now)
         .put("model", engineNote.take(300)).put("engine", engineCheck.take(200))
-        .put("inferMs", inferMs).put("sceneMs", sceneMs).put("paused", paused).toString())
+        .put("inferMs", inferMs).put("sceneMs", sceneMs).put("firstMs", firstMs).put("paused", paused).toString())
     } catch (e: Throwable) {
     }
   }
@@ -211,6 +212,12 @@ class ScreenWatchService : AccessibilityService() {
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     try {
       val e = event ?: return
+      if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+        // 피드를 넘기거나 다음 영상으로 밀면: 멈춘 뒤 바로(0.35초 뒤) 한 번 봐요. 가만히 있을 때는 천천히 봐서 배터리를 아껴요.
+        val sp = e.getPackageName()?.toString() ?: return
+        if (sp != getPackageName() && sp != "com.android.systemui") work?.post { hurry(350L) }
+        return
+      }
       if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
       val pkg = e.getPackageName()?.toString() ?: return
       val cls = e.getClassName()?.toString() ?: ""
@@ -267,10 +274,26 @@ class ScreenWatchService : AccessibilityService() {
   private fun schedule(delay: Long) {
     val h = work ?: return
     h.removeCallbacks(tick)
+    nextAt = SystemClock.elapsedRealtime() + delay
     h.postDelayed(tick, delay)
   }
 
+  // 화면 한 장 보기 사이의 최소 간격(안드로이드가 정해요: 11은 1초, 12부터는 1/3초)
+  private fun minShot(): Long = if (Build.VERSION.SDK_INT >= 31) 340L else 1_010L
+
+  // 다음에 볼 때를 앞당기기만 해요(늦추지 않아요). 스크롤이 이어지는 동안에는 평소 박자로 보고, 멈추면 곧 봐요.
+  private fun hurry(delay: Long) {
+    if (paused || inFlight || !running) return
+    val now = SystemClock.elapsedRealtime()
+    val at = max(now + delay, shotAt + minShot())
+    if (at < nextAt - 80L) schedule(at - now)
+  }
+
   private val tick = Runnable { step() }
+  private var nextAt = 0L        // 다음에 화면을 볼 때(부팅 뒤 시간)
+  private var shotAt = 0L        // 마지막으로 화면을 본 때
+  private var verdictScene = -1L // 판단을 처음 띄운 장면(속도 기록용)
+  private var stillNext = false  // 이번에 '사진인지 보는 중'이 됐어요(다음 볼 때를 stillMs에 맞춰요)
 
   // 사진 한 장이 끝내 안 오면 다시 시작해요.
   private val watchdog = Runnable {
@@ -290,6 +313,12 @@ class ScreenWatchService : AccessibilityService() {
   }
 
   private fun show(state: Int, text: String) {
+    if (state != Badge.CHECK && state != Badge.REST && state != Badge.NONE && verdictScene != sceneId && sceneAt > 0) {
+      verdictScene = sceneId
+      val t = System.currentTimeMillis()
+      firstMs = t - sceneAt
+      Log.i(TAG, "speed scene=$sceneId first=${firstMs}ms at=$t state=$state")
+    }
     if (state == shownState && text == shownText) return
     shownState = state
     shownText = text
@@ -379,6 +408,7 @@ class ScreenWatchService : AccessibilityService() {
       }
     }
     inFlight = true
+    shotAt = SystemClock.elapsedRealtime()
     try {
       takeScreenshot(Display.DEFAULT_DISPLAY, exec, object : TakeScreenshotCallback {
         override fun onSuccess(screenshot: ScreenshotResult) { onShot(screenshot, app) }
@@ -506,8 +536,17 @@ class ScreenWatchService : AccessibilityService() {
       labelText = ""
     }
     if (!due) {
-      if (newScene) show(Badge.CHECK, "살펴보는 중")
-      else if (pendingScene == sceneId && !moved && now - pendingAt >= cfg.stillMs) {
+      if (newScene) {
+        show(Badge.CHECK, "살펴보는 중")
+        quiet = 0
+        // 앞 계산이 끝난 지 얼마 안 됐을 뿐이에요: 평소 박자(1.2초)를 기다리지 않고 계산할 수 있게 되면 바로 봐요.
+        return max(150L, min(pace(), minGap() - since + 30L))
+      }
+      if (pendingScene == sceneId && !moved && now - pendingAt < cfg.stillMs) {
+        // 피드 속 사진인지 보는 중: 정해진 시간(stillMs)이 지나자마자 한 번 더 봐요.
+        return max(120L, min(pace(), cfg.stillMs - (now - pendingAt) + 40L))
+      }
+      if (pendingScene == sceneId && !moved && now - pendingAt >= cfg.stillMs) {
         // 다음 화면에서도 그대로예요: 움직이지 않는 사진이라 사진 머리 점수를 보여요.
         pendingScene = -1L
         val dir0 = Store.dir(this)
@@ -576,6 +615,7 @@ class ScreenWatchService : AccessibilityService() {
       pendingAt = now
       pendingPhoto = pPhoto
       show(Badge.CHECK, "살펴보는 중")
+      stillNext = true
     } else {
       pendingScene = -1L
       showScene(p, clip, judge, now, oneFrame = !clip)
@@ -613,6 +653,13 @@ class ScreenWatchService : AccessibilityService() {
     }
     try { decide(app ?: "", p, n, clip, labels, flags, e, bmp, judge) } catch (ex: Throwable) { Log.w(TAG, "decide", ex) }
     saveState()
+    if (stillNext) {
+      stillNext = false
+      // 글자 읽기에 쓴 시간까지 빼고, stillMs가 지나자마자 다시 봐요.
+      val left = cfg.stillMs - (System.currentTimeMillis() - pendingAt)
+      return max(120L, min(pace(), left + 40L))
+    }
+    if (n < cfg.burst && asVideo) return min(pace(), max(minShot(), burstGap()))
     return pace()
   }
 

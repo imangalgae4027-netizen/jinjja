@@ -22,5 +22,6 @@ if [ "$(J "['backbone_changed']")" = "true" ]; then
 fi
 NOTES="$(J "['reason']") / $(python3 -c "import json;n=json.load(open('$D/decision.json'))['new'];print(f\"AUC {n['auc']}, 알림 오경보 {n['fpr_ai']}, 잡아냄 {n['tpr_ai']}, 시험 {n['n_test']}장\")")"
 EXTRA=""; [ -f "$D/blocks.npz" ] && EXTRA="$D/blocks.npz"  # 보는 방식 값(다음 학습이 같은 방식으로 비교해요)
+[ -f "$D/report-card.md" ] && EXTRA="$EXTRA $D/report-card.md"  # 성적표(사업계획서·발표용 표)
 gh release create "$MTAG" "$D/manifest.json" "$D/head.json" "$D/report.json" $EXTRA --title "AI 판별 모델 $VER" --notes "$NOTES" --latest
 echo "배포했어요: $MTAG"

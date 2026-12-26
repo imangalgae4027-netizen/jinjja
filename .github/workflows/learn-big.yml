@@ -35,6 +35,14 @@ on:
         description: '요약값을 다시 만들지 않고 그 실행의 것(big-emb-*)을 쓰기: 실행 번호. 비우면 새로 만들어요'
         required: false
         default: ''
+      video_embeds_run:
+        description: '영상 요약값만 그 실행의 것을 쓰고 사진만 새로 만들기: 실행 번호(사진 자료를 바꿨을 때). 비우면 둘 다 새로'
+        required: false
+        default: ''
+      fresh_photo:
+        description: '사진 학습 자료를 바꾼 까닭(쓰면 예전 사진 머리를 다시 쓰지 않고, 점수가 떨어지지 않으면 배포해요)'
+        required: false
+        default: ''
   schedule:
     - cron: '41 17 2 * *' # 매달 3일 새벽 2시 41분(한국 시간): 데이터셋에 새 생성기가 생기면 반영해요
 
@@ -79,6 +87,7 @@ jobs:
         id: plan
         run: |
           F=""; [ "$DRY" = 1 ] && F="--dry"
+          [ -n "${{ inputs.video_embeds_run }}" ] && F="$F --photo-only"
           python -m jinjja_learn.cli plan --sources datasets-big.json --jobs "$JOBS" --out work/plan --per-class 10000 --photo-jobs "$PHOTO_JOBS" $F | tee plan.txt
           echo "jobs=$(tail -1 plan.txt)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
@@ -141,6 +150,7 @@ jobs:
       DRY: ${{ inputs.dry && '1' || '' }}
       PUBLISH: ${{ (github.event_name == 'schedule' || inputs.publish) && '1' || '' }}
       CANDIDATES: ${{ inputs.candidates || 'current,final+pca,final+cls7' }}
+      FRESH: ${{ inputs.fresh_photo || '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -151,6 +161,20 @@ jobs:
         with:
           name: big-probe
           path: learn/work
+      - name: 영상 요약값 모으기 (이전 실행 ${{ inputs.video_embeds_run }})
+        if: ${{ (inputs.embeds_run || '') == '' && (inputs.video_embeds_run || '') != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: big-emb-*
+          path: learn/work/emb
+          merge-multiple: true
+          run-id: ${{ inputs.video_embeds_run }}
+          github-token: ${{ github.token }}
+      - name: 이전 실행의 사진 요약값은 빼기(이번 실행의 새 사진으로 바꿔요)
+        if: ${{ (inputs.embeds_run || '') == '' && (inputs.video_embeds_run || '') != '' }}
+        run: |
+          for i in $(seq 0 $(( ${{ inputs.photo_jobs || '4' }} - 1 ))); do rm -fv "work/emb/emb-$i.npz"; done
+          ls work/emb | head -40
       - name: 요약값 모으기 (이번 실행)
         if: ${{ (inputs.embeds_run || '') == '' }}
         uses: actions/download-artifact@v4
@@ -181,7 +205,7 @@ jobs:
           CB=""; [ -f current/blocks.npz ] && CB="--current-blocks current/blocks.npz"
           python -m jinjja_learn.cli big --embeds work/merged.npz --probe-spec work/probe/probe.json --probe-onnx work/probe/probe.onnx \
             --base-onnx "$(cat work/base.path)" --sources datasets-big.json --current current --out dist --work work/big --repo "$GITHUB_REPOSITORY" \
-            --candidates "$CANDIDATES" --summary work/summary.md $CB $NP
+            --candidates "$CANDIDATES" --summary work/summary.md $CB $NP ${FRESH:+--fresh-photo "$FRESH"}
           cat dist/decision.json | head -c 3000
       - name: GitHub 릴리스에 올리기
         if: env.DRY != '1'

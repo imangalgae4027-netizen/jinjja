@@ -512,44 +512,136 @@ def _open_hf(src: dict):
     from datasets import Image as HFImage
     from datasets import load_dataset
 
-    img_col = src.get("image", "image")
-    cols = [c for c in dict.fromkeys([img_col, src.get("label", "label"), src.get("group", ""), src.get("id", "")]) if c]
+    img_cols = _img_cols(src)
+    extra = [src.get("label", "label") if src.get("label_const") is None else "", src.get("group", ""), src.get("id", ""),
+             src.get("width", ""), src.get("height", "")] + [g for _, g in (src.get("pairs") or [])]
+    cols = [c for c in dict.fromkeys(img_cols + extra) if c]
     kw = dict(split=src.get("split", "train"), streaming=True)
+    if src.get("data_files"):
+        kw["data_files"] = src["data_files"]
     try:
         ds = load_dataset(src["path"], src.get("config"), columns=cols, **kw)
     except (TypeError, ValueError):
         ds = load_dataset(src["path"], src.get("config"), **kw)
         have = set(ds.column_names or cols)
         ds = ds.select_columns([c for c in cols if c in have])
-    try:
-        # 망가진 사진 하나 때문에 전체가 멈추지 않게, 사진 풀기는 iter_hf에서 하나씩 해요
-        ds = ds.cast_column(img_col, HFImage(decode=False))
-    except Exception:
-        pass
+    if not src.get("url"):
+        for c in img_cols:
+            try:
+                # 망가진 사진 하나 때문에 전체가 멈추지 않게, 사진 풀기는 iter_hf에서 하나씩 해요
+                ds = ds.cast_column(c, HFImage(decode=False))
+            except Exception:
+                pass
     return ds
 
 
+def _img_cols(src: dict) -> list[str]:
+    """사진이 든 칸들. pairs([[사진 칸, 생성기 칸], ...])가 있으면 한 줄에 사진이 여러 장이에요(예: 두 생성기 비교 자료)."""
+    if src.get("pairs"):
+        return [c for c, _ in src["pairs"]]
+    return [src.get("url") or src.get("image", "image")]
+
+
+_SESSION = None
+
+
+def _get(url: str, timeout: float = 20.0) -> bytes | None:
+    """사진 주소에서 내용을 받아요. 실패하면 None(죽은 주소가 꽤 있어요)."""
+    global _SESSION
+    import requests
+
+    if _SESSION is None:
+        _SESSION = requests.Session()
+        _SESSION.headers["User-Agent"] = "jinjja-learn/1.0 (AI image detector training; github.com/imangalgae4027-netizen/jinjja)"
+    for _ in range(2):
+        try:
+            r = _SESSION.get(url, timeout=timeout)
+            if r.status_code == 200 and len(r.content) > 2000:
+                return r.content
+            if r.status_code in (404, 410, 403):
+                return None
+        except Exception:
+            pass
+    return None
+
+
+def _get_many(urls: list[str], workers: int = 16) -> list[bytes | None]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return list(ex.map(_get, urls))
+
+
+def _skip_group(group: str, src: dict) -> bool:
+    g = group.lower()
+    if any(x.lower() in g for x in src.get("exclude_groups", [])):
+        return True
+    inc = src.get("include_groups")
+    return bool(inc) and not any(x.lower() in g for x in inc)
+
+
 def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, int, str, str]]:
+    """공개 데이터셋에서 AI·진짜 사진을 고루 꺼내요.
+
+    더 쓸 수 있는 칸(모두 골라 써요):
+      label_const: 0|1  — 정답 칸 없이 모두 진짜(0) 또는 모두 AI(1)인 자료
+      only: 0|1         — 정답 칸은 있지만 한쪽만 모아요(예: AI 사진만 있는 자료)
+      url: "칸"          — 사진 대신 사진 주소가 든 칸(여러 개를 한꺼번에 받아요)
+      pairs: [[사진 칸, 생성기 칸], ...] — 한 줄에 사진이 여러 장(두 생성기 비교 자료)
+      exclude_groups / include_groups: 생성기 이름(일부만 맞아도)으로 빼거나 고르기
+      width/height + max_pixels: 너무 큰 사진은 받지 않아요(받는 시간을 아껴요)
+      group_name: 종류 칸이 없을 때 쓸 종류 이름
+      same_id: true — 같은 id의 사진(같은 프롬프트로 만든 여러 장)은 같은 묶음(학습·확인·시험)으로
+    """
     ds = _open_hf(src)
-    img_col = src.get("image", "image")
     label_col = src.get("label", "label")
     group_col = src.get("group", "")
     id_col = src.get("id", "")
+    const = src.get("label_const")
+    only = int(const) if const is not None else (int(src["only"]) if src.get("only") is not None else None)
+    pairs = src.get("pairs") or [[_img_cols(src)[0], group_col]]
     feat = getattr(ds, "features", None) or {}
-    names = getattr(feat.get(label_col), "names", None)  # 정답 칸이 숫자(ClassLabel)면 이름으로 바꿔요
+    names = getattr(feat.get(label_col), "names", None) if const is None else None  # 정답 칸이 숫자(ClassLabel)면 이름으로 바꿔요
     per = int(src.get("per_class", 1000))
     want = {0: per, 1: per}
+    if only is not None:
+        want[1 - only] = 0
     n_shards = max(1, int(getattr(ds, "num_shards", 1) or 1))
     # 한 조각에서 너무 많이 가져오지 않아야 여러 생성기와 사진이 고루 섞여요
     cap = per if n_shards == 1 else int(src.get("per_shard", max(50, per // 8)))
     shard_scan = per * 40 if n_shards == 1 else int(src.get("shard_scan", cap * 6))
     limit = int(src.get("max_scan", per * 40))
+    max_px = int(src.get("max_pixels", 0) or 0)
     order = np.random.default_rng(seed).permutation(n_shards)
     # part [k, m]: 여러 컴퓨터가 나눠 읽을 때 조각 번호 % m == k 인 조각만 읽어요(서로 겹치지 않게)
     if src.get("part") and n_shards > 1:
         k_, m_ = int(src["part"][0]), int(src["part"][1])
         order = np.asarray([si for si in order if int(si) % m_ == k_], dtype=int)
-    scanned, errors, used = 0, 0, 0
+    scanned, errors, used, dead = 0, 0, 0, 0
+    batch: list[tuple[int, str, str, str]] = []  # 주소로 받을 것들(정답, 종류, 키, 주소)
+
+    def flush(took):
+        nonlocal dead
+        if not batch:
+            return
+        got = _get_many([u for *_, u in batch])
+        for (y, group, key, _), blob in zip(batch, got):
+            if blob is None:
+                dead += 1
+                continue
+            if want[y] <= 0 or took[y] >= cap:
+                continue
+            try:
+                rgb = to_rgb(blob)
+            except Exception:
+                continue
+            if min(rgb.shape[:2]) < 64:
+                continue
+            want[y] -= 1
+            took[y] += 1
+            yield rgb, y, group, key
+        batch.clear()
+
     for si in order:
         if (want[0] <= 0 and want[1] <= 0) or scanned >= limit:
             break
@@ -564,34 +656,119 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
                     break
                 if all(want[c] <= 0 or took[c] >= cap for c in (0, 1)):
                     break
-                v = row.get(label_col)
-                if names and isinstance(v, int) and 0 <= v < len(names):
-                    v = names[v]
-                y = _label(v, src.get("fake", ["fake", 1]), src.get("real", ["real", 0]))
+                if const is not None:
+                    y = int(const)
+                else:
+                    v = row.get(label_col)
+                    if names and isinstance(v, int) and 0 <= v < len(names):
+                        v = names[v]
+                    y = _label(v, src.get("fake", ["fake", 1]), src.get("real", ["real", 0]))
                 if y is None or want[y] <= 0 or took[y] >= cap:
                     continue
-                try:
-                    rgb = to_rgb(row[img_col])
-                except Exception:
-                    continue
-                if min(rgb.shape[:2]) < 64:
-                    continue
-                want[y] -= 1
-                took[y] += 1
-                group = str(row.get(group_col, "") or ("real" if y == 0 else "fake")) if group_col else ("real" if y == 0 else "fake")
+                if max_px and src.get("width") and src.get("height"):
+                    try:
+                        if int(row.get(src["width"]) or 0) * int(row.get(src["height"]) or 0) > max_px:
+                            continue
+                    except (TypeError, ValueError):
+                        pass
                 rid = row.get(id_col) if id_col else None
-                key = f"{src['name']}:{rid}" if rid else f"{src['name']}:{int(si)}-{j}"
-                yield rgb, y, group, key
+                for k, (ic, gc) in enumerate(pairs):
+                    if want[y] <= 0 or took[y] >= cap:
+                        break
+                    gv = row.get(gc) if gc else None
+                    group = str(gv or src.get("group_name") or ("real" if y == 0 else "fake"))
+                    if _skip_group(group, src):
+                        continue
+                    base = f"{src['name']}:{rid}" if rid not in (None, "") else f"{src['name']}:{int(si)}-{j}"
+                    if len(pairs) > 1:
+                        key = f"{base}#{k}"  # 같은 줄의 사진들은 같은 묶음(학습·확인·시험)으로 가요
+                    elif src.get("same_id") and rid not in (None, ""):
+                        key = f"{base}#{int(si)}-{j}"
+                    else:
+                        key = base
+                    if src.get("url"):
+                        u = row.get(ic)
+                        if isinstance(u, str) and u.startswith("http"):
+                            batch.append((y, group, key, u))
+                            if len(batch) >= int(src.get("fetch_batch", 48)):
+                                yield from flush(took)
+                        continue
+                    try:
+                        rgb = to_rgb(row[ic])
+                    except Exception:
+                        continue
+                    if min(rgb.shape[:2]) < 64:
+                        continue
+                    want[y] -= 1
+                    took[y] += 1
+                    yield rgb, y, group, key
+            yield from flush(took)
         except Exception as e:  # 네트워크가 잠깐 끊기는 등: 이 조각은 건너뛰고 다음 조각을 읽어요
+            batch.clear()
             errors += 1
             hint = " (HF_TOKEN을 넣으면 나아질 수 있어요)" if "429" in str(e) else ""
             log(f"  [{src['name']}] 조각 {int(si)}을 읽다 멈춰서 건너뛰어요: {type(e).__name__}: {str(e)[:200]}{hint}")
             if errors >= 5:
                 raise
         used += 1
-        log(f"  [{src['name']}] 조각 {used}개 읽음: AI {per - max(want[1], 0)}/{per}, 진짜 {per - max(want[0], 0)}/{per}")
-    if want[0] > 0 or want[1] > 0:
+        log(f"  [{src['name']}] 조각 {used}개 읽음: AI {per - max(want[1], 0) if only != 0 else '-'}/{per}, "
+            f"진짜 {per - max(want[0], 0) if only != 1 else '-'}/{per}" + (f", 못 받은 주소 {dead}개" if dead else ""))
+    short = [n for c, n in ((1, "AI"), (0, "진짜")) if want[c] > 0 and only in (None, c)]
+    if short:
         log(f"  [{src['name']}] 목표보다 적게 모였어요: AI {per - max(want[1], 0)}, 진짜 {per - max(want[0], 0)}")
+
+
+def iter_csv_urls(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, int, str, str]]:
+    """사진 목록(CSV) + 사진 주소 틀로 사진을 받아요(예: Open Images 검증 사진, CC BY 2.0).
+
+    {"type": "csv_urls", "name": "openimages", "csv": "https://…/validation-images-with-rotation.csv",
+     "url": "https://…/validation/{ImageID}.jpg", "id": "ImageID", "label_const": 0, "per_class": 1500,
+     "keep": {"License": ["by/2.0"]}}
+    """
+    import csv
+    import tempfile
+
+    import requests
+
+    y = int(src.get("label_const", 0))
+    per = int(src.get("per_class", 1000))
+    with tempfile.NamedTemporaryFile(suffix=".csv") as tf:
+        with requests.get(src["csv"], stream=True, timeout=60) as r:
+            r.raise_for_status()
+            for chunk in r.iter_content(1 << 20):
+                tf.write(chunk)
+        tf.flush()
+        with open(tf.name, newline="", encoding="utf-8", errors="replace") as f:
+            rows = list(csv.DictReader(f))
+    keep = src.get("keep") or {}
+    rows = [r for r in rows if all(any(x in (r.get(c) or "") for x in vals) for c, vals in keep.items())]
+    id_col = src.get("id", "id")
+    if src.get("part"):
+        k_, m_ = int(src["part"][0]), int(src["part"][1])
+        rows = [r for r in rows if int(hashlib.sha1(r[id_col].encode()).hexdigest()[:8], 16) % m_ == k_]
+    order = np.random.default_rng(seed).permutation(len(rows))
+    log(f"  [{src['name']}] 목록 {len(rows)}줄에서 {per}장을 받아요")
+    got_n, dead, i = 0, 0, 0
+    step = int(src.get("fetch_batch", 48))
+    while got_n < per and i < len(order):
+        chunk = [rows[int(t)] for t in order[i:i + step]]
+        i += step
+        blobs = _get_many([src["url"].format(**r) for r in chunk])
+        for r, blob in zip(chunk, blobs):
+            if got_n >= per:
+                break
+            if blob is None:
+                dead += 1
+                continue
+            try:
+                rgb = to_rgb(blob)
+            except Exception:
+                continue
+            if min(rgb.shape[:2]) < 64:
+                continue
+            got_n += 1
+            yield rgb, y, str(src.get("group_name") or src["name"]), f"{src['name']}:{r[id_col]}"
+    log(f"  [{src['name']}] {got_n}장 받음(못 받은 주소 {dead}개)")
 
 
 def iter_folder(src: dict) -> Iterator[tuple[np.ndarray, int, str, str]]:
@@ -614,6 +791,8 @@ def iter_sources(sources: list[dict], seed: int = 0):
     for src in sources:
         if src.get("type") == "hf":
             yield from iter_hf(src, seed)
+        elif src.get("type") == "csv_urls":
+            yield from iter_csv_urls(src, seed)
         elif src.get("type") == "folder":
             yield from iter_folder(src)
         elif src.get("type") == "video_parquet":

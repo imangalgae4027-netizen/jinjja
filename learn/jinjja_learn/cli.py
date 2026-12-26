@@ -361,7 +361,8 @@ def cmd_probe(a):
 
 def cmd_plan(a):
     n = big.plan(a.sources, a.jobs, a.out, dry=a.dry, per_class=a.per_class, photo_jobs=a.photo_jobs)
-    print(json.dumps(list(range(n))))
+    # --photo-only: 영상 요약값은 이전 실행 것을 쓰고, 이번에는 사진 몫(앞의 photo_jobs대)만 새로 만들어요.
+    print(json.dumps(list(range(min(n, a.photo_jobs) if a.photo_only else n))))
 
 
 def cmd_merge(a):
@@ -393,7 +394,7 @@ def main(argv=None):
     s = sub.add_parser("train"); s.add_argument("--embeds", required=True); s.add_argument("--backbone", required=True); s.add_argument("--contrib"); s.add_argument("--out", required=True); s.add_argument("--version"); s.set_defaults(f=cmd_train)
     s = sub.add_parser("select"); s.add_argument("--heads", default="work/heads"); s.add_argument("--out", default="work/selected.json"); s.set_defaults(f=cmd_select)
     s = sub.add_parser("probe"); s.add_argument("--manifest", required=True); s.add_argument("--onnx", required=True); s.add_argument("--report"); s.add_argument("--parts", default="final,cls3,cls5,cls7,cls9,mean5,mean9"); s.add_argument("--out", default="work/probe"); s.set_defaults(f=cmd_probe)
-    s = sub.add_parser("plan"); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--jobs", type=int, default=20); s.add_argument("--out", default="work/plan"); s.add_argument("--dry", action="store_true"); s.add_argument("--per-class", type=int, default=None); s.add_argument("--photo-jobs", type=int, default=1); s.set_defaults(f=cmd_plan)
+    s = sub.add_parser("plan"); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--jobs", type=int, default=20); s.add_argument("--out", default="work/plan"); s.add_argument("--dry", action="store_true"); s.add_argument("--per-class", type=int, default=None); s.add_argument("--photo-jobs", type=int, default=1); s.add_argument("--photo-only", action="store_true"); s.set_defaults(f=cmd_plan)
     s = sub.add_parser("merge"); s.add_argument("--inputs", required=True, help="파일 이름 무늬(쉼표로 여러 개)"); s.add_argument("--out", required=True); s.set_defaults(f=cmd_merge)
     s = sub.add_parser("big"); s.add_argument("--embeds", required=True); s.add_argument("--probe-spec", required=True); s.add_argument("--probe-onnx", required=True)
     s.add_argument("--base-onnx", required=True); s.add_argument("--sources", default="datasets-big.json"); s.add_argument("--current"); s.add_argument("--out", default="dist")
@@ -406,6 +407,7 @@ def main(argv=None):
     s.add_argument("--min-gain-tpr", type=float, default=0.02); s.add_argument("--min-gain-auc", type=float, default=0.005)
     s.add_argument("--frontier-weight", type=float, default=1.5); s.add_argument("--hard-weight", type=float, default=1.5)
     s.add_argument("--min-photo", type=int, default=200, help="학습용 사진이 이보다 적으면 사진 머리는 지금 것을 써요")
+    s.add_argument("--fresh-photo", default="", help="사진 학습 자료를 바꿨을 때 그 까닭(예: 상업적으로 쓸 수 있는 자료로 바꿈). 예전 사진 머리를 다시 쓰지 않고, 점수가 떨어지지 않으면 내보내요")
     s.add_argument("--no-publish", action="store_true"); s.add_argument("--summary"); s.set_defaults(f=cmd_big)
     s = sub.add_parser("publish"); s.add_argument("--selected", default="work/selected.json"); s.add_argument("--repo", required=True); s.add_argument("--out", default="dist"); s.add_argument("--current"); s.add_argument("--embeds"); s.add_argument("--new-items", default="0"); s.add_argument("--backbone-onnx"); s.set_defaults(f=cmd_publish)
     a = p.parse_args(argv)

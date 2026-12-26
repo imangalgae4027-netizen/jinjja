@@ -43,8 +43,9 @@ def plan(sources_path: str, jobs: int, out_dir: str, dry: bool = False, per_clas
     pj = max(1, int(photo_jobs)) if photo_src else 0
     photo_jobs_cfg: list[list[dict]] = [[] for _ in range(pj)]
     for s in photo_src:
-        if s.get("type") == "hf":
-            total = 100 if dry else int(per_class or s.get("per_class", 3000))
+        if s.get("type") in ("hf", "csv_urls"):
+            # 자료마다 정한 개수(per_class)가 먼저예요. 없을 때만 --per-class를 써요.
+            total = 100 if dry else int(s.get("per_class") or per_class or 3000)
             each = max(1, math.ceil(total / pj))
             for k in range(pj):
                 t = dict(s)
@@ -483,6 +484,8 @@ def publish(ctx: dict, a, log=print) -> dict:
     if res_v is None:
         sys.exit("영상 자료가 모자라서 영상 머리를 배우지 못했어요.")
     same_view = chosen == "current"  # 지금 보는 방식 그대로: 본체(백본)는 그대로, 판정 머리만 새로
+    # fresh: 사진 학습 자료를 바꾼 실행(예: 상업적으로 쓸 수 있는 자료로). 예전 사진 머리(예전 자료로 배운 것)를 다시 쓰지 않아요.
+    fresh = bool(getattr(a, "fresh_photo", ""))
     cur_final_only = _is_final_only(ctx["blocks_cur"])
     photo_from_old = res_p is None
     if photo_from_old:
@@ -506,7 +509,7 @@ def publish(ctx: dict, a, log=print) -> dict:
         spec = _current_spec(ctx, base_spec, a)
         hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
         # 지금 사진 머리가 같은 사진 시험에서 더 좋으면 그대로 두고 영상 머리만 바꿔요(같은 방식이라 그대로 쓸 수 있어요).
-        if not photo_from_old and oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"] and oh.get("dim") == hj["dim"]:
+        if not fresh and not photo_from_old and oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"] and oh.get("dim") == hj["dim"]:
             hj = {**oh, "version": version, "backbone": spec["id"], "metrics": old["photo"], "video": hj["video"]}
             new_parts = {**new_parts, "photo": old["photo"]}
             photo_kept = True
@@ -514,7 +517,7 @@ def publish(ctx: dict, a, log=print) -> dict:
     else:
         spec = deploy_backbone(a.base_onnx, base_spec, ctx["blocks"], chosen, a.work, a.probe_onnx, probe["parts"], log)
         hj = pack.head_json(res_p, F[ip], y[ip], version, spec["id"], video=res_v)
-        if not photo_from_old and cur_final_only and oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"]:
+        if not fresh and not photo_from_old and cur_final_only and oh and old.get("photo") and new_parts.get("photo") and new_parts["photo"]["auc"] < old["photo"]["auc"]:
             # 지금 방식이 [final]이면: 새 방식의 첫 묶음이 같고 앱이 전체를 길이 1로 맞추면 묶음마다 1/√k배가 돼요.
             # 그래서 지금 사진 머리의 무게를 √k배 해서 첫 묶음 자리에 넣고 나머지를 0으로 두면, 사진 판단이 지금과 똑같아요.
             k = len(ctx["blocks"])
@@ -537,7 +540,8 @@ def publish(ctx: dict, a, log=print) -> dict:
     old_parts = {k: v for k, v in (("photo", old.get("photo")), ("video", (old.get("video") or {}).get("video"))) if v}
     old_m, new_m = old_parts.get("video"), new_parts.get("video")
     upgrade = "" if same_view else "AI가 중간 단계의 미세한 흔적까지 보도록 바꿨어요."
-    ok, reason = train.gate(old_m, new_m, 0, upgrade="", old_parts=old_parts, new_parts=new_parts)
+    # 사진 자료를 바꾼 실행은 점수가 떨어지지만 않으면 내보내요(바꾼 까닭이 점수가 아니라 자료의 쓰임새라서요).
+    ok, reason = train.gate(old_m, new_m, 0, upgrade=(a.fresh_photo if fresh else ""), old_parts=old_parts, new_parts=new_parts)
     po, pn = old_parts.get("photo"), new_parts.get("photo")
     if ok and po and pn and pn["fpr_ai"] > max(0.03, po["fpr_ai"] + 0.005):
         ok, reason = False, f"사진에서 진짜를 AI로 잘못 알리는 비율이 늘었어요: {po['fpr_ai']} → {pn['fpr_ai']}"
@@ -557,7 +561,7 @@ def publish(ctx: dict, a, log=print) -> dict:
     # 관문을 못 넘어도 살펴볼 수 있게 후보 판정 머리는 작업 폴더에 남겨요(배포 파일은 아니에요).
     Path(a.work).mkdir(parents=True, exist_ok=True)
     (Path(a.work) / "head-candidate.json").write_text(json.dumps(hj, separators=(",", ":")))
-    decision = {"publish": ok, "reason": reason, "version": version, "backbone_changed": backbone_changed, "chosen": chosen,
+    decision = {"publish": ok, "reason": reason, "version": version, "backbone_changed": backbone_changed, "chosen": chosen, "fresh_photo": fresh,
                 "photo_kept": photo_kept, "old": old_m, "new": new_m, "old_parts": old_parts, "new_parts": new_parts,
                 "backbone_tag": f"backbone-{spec['id'].replace('@', '-')}", "model_tag": f"model-{version}",
                 "backbone_path": spec["path"] if backbone_changed else None, "upgrade": upgrade, "rebalance": rep.get("rebalance")}

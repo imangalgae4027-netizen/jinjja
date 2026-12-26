@@ -136,8 +136,8 @@ def main() -> None:
                 if args[0] == "--readme":
                     readme(x)
                 else:
-                    r, col = x.rsplit(":", 1)
-                    count(r, col)
+                    parts = x.split(":")
+                    count(parts[0], parts[1], int(parts[2]) if len(parts) > 2 else 400)
             except Exception as e:
                 print(f"  [멈춤] {x}: {type(e).__name__}: {str(e)[:200]}")
         return

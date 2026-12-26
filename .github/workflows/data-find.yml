@@ -39,7 +39,13 @@ jobs:
         working-directory: learn
         run: |
           pip install -q -r requirements.txt
-          python scripts/source_check.py --n 16
+          # 자료마다 따로 돌려요(한 자료가 메모리를 많이 써도 나머지는 확인돼요). 가장 많이 쓴 메모리도 보여 줘요.
+          fail=0
+          for n in $(python -c "import json;print(' '.join(x['name'] for x in json.load(open('datasets-big.json')) if x.get('type')!='video_parquet' and not x.get('disabled')))"); do
+            /usr/bin/time -f "        메모리 최대 %M KB · %e초" python -u scripts/source_check.py --n 16 "$n" || fail=$((fail+1))
+          done
+          echo "실패한 자료: $fail개"
+          [ "$fail" = 0 ]
       - if: ${{ !inputs.check }}
         run: pip install huggingface_hub pyarrow fsspec
       - if: ${{ !inputs.peek && !inputs.check }}

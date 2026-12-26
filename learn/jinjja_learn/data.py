@@ -535,6 +535,40 @@ def _open_hf(src: dict):
     return ds
 
 
+def _parquet_files(src: dict) -> list[str]:
+    """files(무늬, 예: "data/manual/*.parquet")에 맞는 Parquet 조각 이름들(정렬)."""
+    import fnmatch
+
+    pats = src["files"] if isinstance(src["files"], list) else [src["files"]]
+    if src.get("local"):  # 시험용: 내 폴더의 같은 모양 Parquet
+        root = Path(src["local"])
+        names = [str(q.relative_to(root)) for q in root.rglob("*.parquet")]
+    else:
+        from huggingface_hub import HfApi
+
+        names = HfApi().list_repo_files(src["path"], repo_type="dataset")
+    return sorted(n for n in names if n.endswith(".parquet") and any(fnmatch.fnmatch(n, p) for p in pats))
+
+
+def _parquet_rows(src: dict, name: str, cols: list[str], batch: int = 4):
+    """Parquet 조각 하나를 몇 줄씩 흘려 읽어요. 사진이 큰 자료는 묶음(row group) 하나가 몇 GB라서,
+    한꺼번에 올리지 않고 쪽(page) 단위로 받아요(메모리가 넘치지 않게)."""
+    import pyarrow.parquet as pq
+
+    def hf_open():
+        from huggingface_hub import HfFileSystem
+
+        return HfFileSystem().open(f"datasets/{src['path']}/{name}", "rb", block_size=4 << 20)
+
+    opener = (lambda: open(Path(src["local"]) / name, "rb")) if src.get("local") else hf_open
+    with opener() as f:
+        pf = pq.ParquetFile(f, pre_buffer=False, buffer_size=4 << 20)
+        have = set(pf.schema_arrow.names)
+        use = [c for c in cols if c in have]
+        for b in pf.iter_batches(batch_size=batch, columns=use, use_threads=False):
+            yield from b.to_pylist()
+
+
 def _img_cols(src: dict) -> list[str]:
     """사진이 든 칸들. pairs([[사진 칸, 생성기 칸], ...])가 있으면 한 줄에 사진이 여러 장이에요(예: 두 생성기 비교 자료)."""
     if src.get("pairs"):
@@ -595,20 +629,27 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
       sample_every: k — 조각 안에서 k줄마다 한 줄만(줄이 주인·생성기 순서로 모여 있을 때)
       drop: {"칸": [값, ...]} — 그 값인 줄은 빼요(예: {"nsfw_flag": ["True"]})
     """
-    ds = _open_hf(src)
+    files = _parquet_files(src) if src.get("files") else None
+    ds = None if files is not None else _open_hf(src)
     label_col = src.get("label", "label")
     group_col = src.get("group", "")
     id_col = src.get("id", "")
     const = src.get("label_const")
     only = int(const) if const is not None else (int(src["only"]) if src.get("only") is not None else None)
     pairs = src.get("pairs") or [[_img_cols(src)[0], group_col]]
-    feat = getattr(ds, "features", None) or {}
+    feat = (getattr(ds, "features", None) or {}) if ds is not None else {}
     names = getattr(feat.get(label_col), "names", None) if const is None else None  # 정답 칸이 숫자(ClassLabel)면 이름으로 바꿔요
     per = int(src.get("per_class", 1000))
     want = {0: per, 1: per}
     if only is not None:
         want[1 - only] = 0
-    n_shards = max(1, int(getattr(ds, "num_shards", 1) or 1))
+    if files is not None:
+        n_shards = max(1, len(files))
+        cols = [c for c in dict.fromkeys(_img_cols(src) + [label_col if const is None else "", group_col, id_col, src.get("width", ""),
+                                                           src.get("height", "")] + [g for _, g in (src.get("pairs") or [])]
+                                         + list((src.get("drop") or {}).keys())) if c]
+    else:
+        n_shards = max(1, int(getattr(ds, "num_shards", 1) or 1))
     # 한 조각에서 너무 많이 가져오지 않아야 여러 생성기와 사진이 고루 섞여요
     cap = per if n_shards == 1 else int(src.get("per_shard", max(50, per // 8)))
     # sample_every k: 조각 안에서 k줄마다 한 줄만 봐요(줄이 사진 주인·생성기 순서로 모여 있을 때 고루 섞으려고요. 주소만 있는 자료는 줄 읽기가 싸요)
@@ -649,7 +690,12 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
     for si in order:
         if (want[0] <= 0 and want[1] <= 0) or scanned >= limit:
             break
-        part = ds if n_shards == 1 else ds.shard(num_shards=n_shards, index=int(si))
+        if files is not None:
+            if not files:
+                break
+            part = _parquet_rows(src, files[int(si)], cols, batch=int(src.get("read_batch", 4)))
+        else:
+            part = ds if n_shards == 1 else ds.shard(num_shards=n_shards, index=int(si))
         took = {0: 0, 1: 0}
         rows = 0
         try:

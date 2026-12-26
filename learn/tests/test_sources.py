@@ -97,5 +97,26 @@ class Sources(unittest.TestCase):
         self.assertTrue(all(len(v) == 1 for v in splits.values()))
 
 
+class ParquetStream(unittest.TestCase):
+    def test_reads_local_parquet_in_small_batches(self):
+        import tempfile
+        from pathlib import Path
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        d = Path(tempfile.mkdtemp())
+        (d / "data" / "manual").mkdir(parents=True)
+        for k in range(3):
+            rows = [{"image_data": png(k * 10 + i), "label": 1, "model_name": f"gan{k}", "nsfw_flag": "True" if i == 0 else "False"} for i in range(6)]
+            pq.write_table(pa.Table.from_pylist(rows), d / "data" / "manual" / f"part{k}.parquet", row_group_size=6)
+        src = {"type": "hf", "name": "cf", "path": "x/y", "local": str(d), "files": "data/manual/*.parquet", "image": "image_data",
+               "label": "label", "fake": [1], "real": [0], "only": 1, "group": "model_name", "per_class": 100, "per_shard": 4,
+               "drop": {"nsfw_flag": ["True"]}}
+        out = list(data.iter_hf(src, seed=0, log=lambda *a: None))
+        self.assertEqual(len(out), 12)  # 조각마다 4장(첫 줄은 선정적 표시라 빼요)
+        self.assertEqual(sorted({g for _, _, g, _ in out}), ["gan0", "gan1", "gan2"])
+
+
 if __name__ == "__main__":
     unittest.main()

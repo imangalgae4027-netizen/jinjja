@@ -3,7 +3,6 @@
   "type": "hf",
   "name": "rapidata-imagen4",
   "path": "Rapidata/Imagen4_t2i_human_preference",
-  "split": "train",
   "label_const": 1,
   "pairs": [
    [
@@ -28,13 +27,13 @@
    "hunyuan"
   ],
   "per_class": 3000,
-  "note": "CDLA-Permissive-2.0. 같은 프롬프트로 Imagen 4 Ultra와 다른 생성기(GPT-4o, Imagen 3, DALL-E 3, Midjourney 5.2, Ideogram, Recraft, HiDream 등)가 만든 사진. 약관 때문에 빼는 생성기(Grok/Aurora, FLUX API, Luma, MiniMax, Hunyuan)는 쓰지 않아요."
+  "note": "CDLA-Permissive-2.0. 같은 프롬프트로 Imagen 4 Ultra와 다른 생성기(GPT-4o, Imagen 3, DALL-E 3, Midjourney 5.2, Ideogram, Recraft, HiDream 등)가 만든 사진. 약관 때문에 빼는 생성기(Grok/Aurora, FLUX API, Luma, MiniMax, Hunyuan)는 쓰지 않아요.",
+  "files": "data/train-*.parquet"
  },
  {
   "type": "hf",
   "name": "rapidata-seedream3",
   "path": "Rapidata/Seedream-3_t2i_human_preference",
-  "split": "train",
   "label_const": 1,
   "pairs": [
    [
@@ -59,36 +58,36 @@
    "hunyuan"
   ],
   "per_class": 2000,
-  "note": "CDLA-Permissive-2.0. Seedream 3와 비교 생성기의 사진."
+  "note": "CDLA-Permissive-2.0. Seedream 3와 비교 생성기의 사진.",
+  "files": "data/train-*.parquet"
  },
  {
   "type": "hf",
   "name": "nano-banana",
   "path": "bitmind/nano-banana",
-  "split": "train",
   "label_const": 1,
   "group_name": "nano-banana",
   "id": "id",
   "per_class": 2500,
-  "note": "MIT. Gemini 2.5 Flash Image(나노 바나나)로 만든 사진 9,457장."
+  "note": "MIT. Gemini 2.5 Flash Image(나노 바나나)로 만든 사진 9,457장.",
+  "files": "data/train-*.parquet"
  },
  {
   "type": "hf",
   "name": "mj-v6",
   "path": "Photoroom/midjourney-v6-recap",
-  "split": "train",
   "label_const": 1,
   "group_name": "midjourney-v6",
   "id": "id",
   "same_id": true,
   "per_class": 1500,
-  "note": "MIT(Photoroom). Midjourney v6 사진. 같은 프롬프트의 4장은 같은 묶음(학습·확인·시험)으로 가요."
+  "note": "MIT(Photoroom). Midjourney v6 사진. 같은 프롬프트의 4장은 같은 묶음(학습·확인·시험)으로 가요.",
+  "files": "train_*.parquet"
  },
  {
   "type": "hf",
   "name": "commfor-manual",
   "path": "OwensLab/CommunityForensics",
-  "split": "Manual",
   "image": "image_data",
   "label": "label",
   "fake": [
@@ -120,13 +119,13 @@
     "true",
     "1"
    ]
-  }
+  },
+  "files": "data/manual/*.parquet"
  },
  {
   "type": "hf",
   "name": "commfor-systematic",
   "path": "OwensLab/CommunityForensics",
-  "split": "Systematic",
   "image": "image_data",
   "label": "label",
   "fake": [
@@ -160,26 +159,26 @@
     "true",
     "1"
    ]
-  }
+  },
+  "files": "data/systematic/*.parquet"
  },
  {
   "type": "hf",
   "name": "megalith",
   "path": "madebyollin/megalith-10m",
-  "split": "train",
   "url": "url_highres",
   "label_const": 0,
   "group_name": "megalith-flickr",
   "per_class": 7000,
   "sample_every": 40,
   "fetch_batch": 64,
-  "note": "Flickr 사진 주소 목록(MIT). 사진은 CC0·퍼블릭 도메인·'알려진 저작권 제한 없음'·미국 정부 저작물만. 사람이 걸어 다니며 보는 평범한 사진이에요."
+  "note": "Flickr 사진 주소 목록(MIT). 사진은 CC0·퍼블릭 도메인·'알려진 저작권 제한 없음'·미국 정부 저작물만. 사람이 걸어 다니며 보는 평범한 사진이에요.",
+  "files": "data/megalith-*.parquet"
  },
  {
   "type": "hf",
   "name": "pd12m",
   "path": "Spawning/PD12M",
-  "split": "train",
   "url": "url",
   "label_const": 0,
   "group": "source",
@@ -194,7 +193,8 @@
   "per_class": 2500,
   "sample_every": 20,
   "fetch_batch": 32,
-  "note": "CDLA-Permissive-2.0, 사진은 퍼블릭 도메인·CC0(PD12M). 위키미디어 공용·iNaturalist 사진만, 너무 큰 사진은 빼요."
+  "note": "CDLA-Permissive-2.0, 사진은 퍼블릭 도메인·CC0(PD12M). 위키미디어 공용·iNaturalist 사진만, 너무 큰 사진은 빼요.",
+  "files": "metadata/pd12m.*.parquet"
  },
  {
   "type": "csv_urls",

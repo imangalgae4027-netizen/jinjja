@@ -1,0 +1,27 @@
+name: 상업용 학습 자료 찾기
+
+# 상업적으로 쓸 수 있는 AI·진짜 사진 데이터셋 후보를 찾아 라이선스·크기를 보여 줘요(사진은 받지 않아요).
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: '라이선스가 열려 있지 않은 것도 보기'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install huggingface_hub
+      - run: python learn/scripts/hf_find.py ${{ inputs.all && '--all' || '' }}

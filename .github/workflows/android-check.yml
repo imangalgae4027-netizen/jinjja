@@ -196,7 +196,7 @@ jobs:
           FEED=""
           if [ ${{ matrix.api }} -ge 30 ]; then bash app/scripts/testfeed/build.sh /tmp/testfeed.apk && FEED=/tmp/testfeed.apk || echo "시험 화면 앱을 만들지 못했어요(속도 재기는 건너뛰어요)"; fi
           export SHOTS="${{ matrix.shots || '' }}"
-          [ "$SHOTS" = 1 ] && python3 -m pip install -q --user pillow 2>/dev/null || true
+          [ "$SHOTS" = 1 ] && { python3 -m pip install -q --user --break-system-packages pillow || python3 -m pip install -q --user pillow; } 2>&1 | tail -2 || true
           rc=0; timeout 1800 bash app/scripts/emulator-check.sh check/app-release.apk out model "$FEED" || rc=$?
           { echo "### ${{ matrix.name }}"; sed 's/^/- /' out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc

@@ -769,7 +769,7 @@ def iter_hf(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, i
             f"진짜 {per - max(want[0], 0) if only != 1 else '-'}/{per}" + (f", 못 받은 주소 {dead}개" if dead else ""))
     short = [n for c, n in ((1, "AI"), (0, "진짜")) if want[c] > 0 and only in (None, c)]
     if short:
-        log(f"  [{src['name']}] 목표보다 적게 모였어요: AI {per - max(want[1], 0)}, 진짜 {per - max(want[0], 0)}")
+        log(f"  [{src['name']}] 목표보다 적게 모였어요: " + ", ".join(f"{n} {per - max(want[c], 0)}/{per}" for c, n in ((1, "AI"), (0, "진짜")) if only in (None, c)))
 
 
 def iter_csv_urls(src: dict, seed: int = 0, log=print) -> Iterator[tuple[np.ndarray, int, str, str]]:

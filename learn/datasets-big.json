@@ -173,7 +173,8 @@
   "sample_every": 40,
   "fetch_batch": 64,
   "note": "Flickr 사진 주소 목록(MIT). 사진은 CC0·퍼블릭 도메인·'알려진 저작권 제한 없음'·미국 정부 저작물만. 사람이 걸어 다니며 보는 평범한 사진이에요.",
-  "files": "data/megalith-*.parquet"
+  "files": "data/megalith-*.parquet",
+  "per_shard": 1200
  },
  {
   "type": "hf",
